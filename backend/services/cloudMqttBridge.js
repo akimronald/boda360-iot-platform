@@ -77,22 +77,23 @@ function syncOwnerProfileToHardware({ imei, plate, ownerPhone, ownerEmail }) {
   return sentMqtt;
 }
 
-function buildPublishPacket(topic, messageStr) {
+function buildPublishPacket(topic, messageStr, retain = false) {
   const topicBuf = encodeString(topic);
   const msgBuf = Buffer.from(
     typeof messageStr === 'string' ? messageStr : JSON.stringify(messageStr),
     'utf8'
   );
   const body = Buffer.concat([topicBuf, msgBuf]);
-  return Buffer.concat([Buffer.from([0x30]), encodeRemainingLength(body.length), body]);
+  const headerByte = retain ? 0x31 : 0x30;
+  return Buffer.concat([Buffer.from([headerByte]), encodeRemainingLength(body.length), body]);
 }
 
-function publishCloudMqtt(topic, payload) {
+function publishCloudMqtt(topic, payload, retain = false) {
   if (!socket || socket.destroyed || !isBrokerConnected) {
     return false;
   }
   try {
-    const pkt = buildPublishPacket(topic, payload);
+    const pkt = buildPublishPacket(topic, payload, retain);
     socket.write(pkt);
     return true;
   } catch (err) {

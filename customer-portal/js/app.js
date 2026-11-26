@@ -2659,6 +2659,10 @@
     bike.speed = 0.0;
     bike.ignition = false;
     bike.status = 'immobilized';
+    bike.manualRelayLockUntil = Date.now() + 15000;
+    if (typeof saveLocalMotorcyclesFromState === 'function') {
+      saveLocalMotorcyclesFromState();
+    }
 
     renderAssetList();
     renderSelectedPayload();
@@ -2697,6 +2701,10 @@
     bike.ignition = true;
     bike.speed = 0.0;
     bike.status = 'active';
+    bike.manualRelayLockUntil = Date.now() + 15000;
+    if (typeof saveLocalMotorcyclesFromState === 'function') {
+      saveLocalMotorcyclesFromState();
+    }
 
     renderAssetList();
     renderSelectedPayload();
@@ -2988,11 +2996,14 @@
       if (p.battery_disconnected !== undefined) {
         bike.batteryDisconnected = Boolean(p.battery_disconnected);
       }
-      if (p.ignition_status !== undefined) bike.ignition = Boolean(p.ignition_status);
-      else if (p.ignition_state !== undefined) bike.ignition = Boolean(p.ignition_state);
-      if (p.is_immobilized !== undefined) {
-        bike.relayState = Boolean(p.is_immobilized);
-        bike.status = bike.relayState ? 'immobilized' : (bike.speed > 0 ? 'active' : 'idle');
+      const isRelayLocked = bike.manualRelayLockUntil && Date.now() < bike.manualRelayLockUntil;
+      if (!isRelayLocked) {
+        if (p.ignition_status !== undefined) bike.ignition = Boolean(p.ignition_status);
+        else if (p.ignition_state !== undefined) bike.ignition = Boolean(p.ignition_state);
+        if (p.is_immobilized !== undefined) {
+          bike.relayState = Boolean(p.is_immobilized);
+          bike.status = bike.relayState ? 'immobilized' : (bike.speed > 0 ? 'active' : 'idle');
+        }
       }
       if (p.satellites !== undefined) bike.satellites = parseInt(p.satellites, 10);
       if (p.gps_lock !== undefined) bike.gpsLock = Boolean(p.gps_lock);
@@ -4873,15 +4884,11 @@
     updateDockHUD();
     syncDangerAlertUI();
 
-    // 5. Transition Toast & Subtle Audio Feedback
+    // 5. Transition State Tracking (Quiet — no unprompted audio chirps or floating toast popups)
     if (transition === 'DISCONNECTED') {
       state.hasActuallyDisconnected = true;
-      if (audio) audio.playChirp(false);
-      showTerritoryToast('📴', 'DEVICE WENT OFFLINE', `${bike.plate} stopped sending telemetry. Showing last known GPS location.`);
     } else if (transition === 'RECONNECTED' && state.hasActuallyDisconnected) {
       state.hasActuallyDisconnected = false;
-      if (audio) audio.playChirp(true);
-      showTerritoryToast('🟢', 'DEVICE BACK ONLINE', `${bike.plate} live telemetry heartbeat restored!`);
     }
   }
 

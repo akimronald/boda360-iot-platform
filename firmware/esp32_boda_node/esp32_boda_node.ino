@@ -3,68 +3,89 @@
  * ESP32 FIRMWARE FOR BODA-BODA REAL-TIME TRACKING & REMOTE IMMOBILIZATION
  * Author / Lead Engineer: Akim Ronald David (ISBAT University, Kampala)
  * Hardware Components:
- *   - Primary Board: LILYGO TTGO T-SIM7000G (ESP32 + SIMCom SIM7000G - Single Modem)
- *   - Integrated Cellular + GNSS Modem: SIM7000G (UART1: RX=26, TX=27, PWR=4, DTR=25)
+ *   - Primary Board: LILYGO TTGO T-SIM7000G (ESP32 + SIMCom SIM7000G - Single
+ * Modem)
+ *   - Integrated Cellular + GNSS Modem: SIM7000G (UART1: RX=26, TX=27, PWR=4,
+ * DTR=25)
  *       * Streams live 3D GPS & MQTT over MTN Uganda ("internet" APN)
  *       * Sends GPS Breach SMS to +256748802162 every 10 mins outside perimeter
- *       * Triggers Tamper Voice Call to 0748802162 via SIM7000G ATD + Cloud Voice Gateway
- *   - Onboard Status Blue LED: GPIO 12 (Active LOW: LOW=ON/Running, HIGH=OFF/Cut)
- *   - Piezo Vibration / Tamper Sensor: Analog Piezoelectric Ceramic Sensor (ADC1: GPIO 32)
- *   - Optional Inertial Sensor: MPU6050 6-Axis Accelerometer (I2C: SDA=21, SCL=22)
- *   - Immobilization Actuator: 5V Relay Module (GPIO 23 - Normally Closed / Open)
- *   - Battery Voltage Sense: External 12V Divider (GPIO 34) + Onboard 18650 ADC (GPIO 35)
+ *       * Triggers Tamper Voice Call to 0748802162 via SIM7000G ATD + Cloud
+ * Voice Gateway
+ *   - Onboard Status Blue LED: GPIO 12 (Active LOW: LOW=ON/Running,
+ * HIGH=OFF/Cut)
+ *   - Piezo Vibration / Tamper Sensor: Analog Piezoelectric Ceramic Sensor
+ * (ADC1: GPIO 32)
+ *   - Optional Inertial Sensor: MPU6050 6-Axis Accelerometer (I2C: SDA=21,
+ * SCL=22)
+ *   - Immobilization Actuator: 5V Relay Module (GPIO 23 - Normally Closed /
+ * Open)
+ *   - Battery Voltage Sense: External 12V Divider (GPIO 34) + Onboard 18650 ADC
+ * (GPIO 35)
  * ============================================================================
  */
 
-#include <Arduino.h>
-#include <WString.h>
-#include <Wire.h>
-#include <WiFi.h>
-#include <HTTPClient.h>
-#include <Update.h>
-#include <Preferences.h>
-#include <math.h>
-#include <PubSubClient.h>
 #include <Adafruit_MPU6050.h>
 #include <Adafruit_Sensor.h>
+#include <Arduino.h>
+#include <HTTPClient.h>
+#include <Preferences.h>
+#include <PubSubClient.h>
+#include <Update.h>
+#include <WString.h>
+#include <WiFi.h>
+#include <Wire.h>
+#include <math.h>
 
 // DUAL-BOARD INTERNET OTA IDENTITY (Board #1: LILYGO T-SIM7000G)
-const char* BOARD_TYPE        = "lilygo_tsim7000g";
-const char* FIRMWARE_VERSION  = "2.3.0";
-const char* WIFI_OTA_SSID     = ""; // Optional Wi-Fi / mobile hotspot SSID for fast OTA (falls back to SIM7000G Cellular HTTP)
-const char* WIFI_OTA_PASS     = "";
+const char *BOARD_TYPE = "lilygo_tsim7000g";
+const char *FIRMWARE_VERSION = "2.3.0";
+const char *WIFI_OTA_SSID = ""; // Optional Wi-Fi / mobile hotspot SSID for fast
+                                // OTA (falls back to SIM7000G Cellular HTTP)
+const char *WIFI_OTA_PASS = "";
 
 // LILYGO T-SIM7000G + PERIPHERAL PIN DEFINITIONS
-#define PIN_BLUE_LED          12 // T-SIM7000G Onboard Blue LED (Active LOW: LOW=ON, HIGH=OFF)
-#define PIN_ALARM_BUZZER      14 // Offline Local Siren / Active Piezo Buzzer output (HIGH = Alarm ON)
-#define PIN_RELAY_IMMOBILIZER 23 // HIGH = Relay Energized / CDI Ignition Cut-off
-#define PIN_PIEZO_VIBRATION   32 // Analog Piezoelectric Ceramic Vibration Sensor (ADC1_CH4)
-#define PIN_BATTERY_ADC       34 // External 12V Motorcycle Battery divider (R1=100k, R2=22k)
-#define PIN_ONBOARD_BAT_ADC   35 // LILYGO T-SIM7000G onboard 18650 battery divider
+#define PIN_BLUE_LED                                                           \
+  12 // T-SIM7000G Onboard Blue LED (Active LOW: LOW=ON, HIGH=OFF)
+#define PIN_ALARM_BUZZER                                                       \
+  14 // Offline Local Siren / Active Piezo Buzzer output (HIGH = Alarm ON)
+#define PIN_RELAY_IMMOBILIZER                                                  \
+  23 // HIGH = Relay Energized / CDI Ignition Cut-off
+#define PIN_PIEZO_VIBRATION                                                    \
+  32 // Analog Piezoelectric Ceramic Vibration Sensor (ADC1_CH4)
+#define PIN_BATTERY_ADC                                                        \
+  34 // External 12V Motorcycle Battery divider (R1=100k, R2=22k)
+#define PIN_ONBOARD_BAT_ADC                                                    \
+  35 // LILYGO T-SIM7000G onboard 18650 battery divider
 
-// Internal SIM7000G (UART1: Data, MQTT, 3D GPS, Geofence SMS & Tamper Call Trigger)
-#define PIN_MODEM_RX          26 // ESP32 RX <- SIM7000G TX
-#define PIN_MODEM_TX          27 // ESP32 TX -> SIM7000G RX
-#define PIN_MODEM_PWR         4  // SIM7000G PWRKEY
-#define PIN_MODEM_DTR         25 // SIM7000G DTR (LOW = Awake)
+// Internal SIM7000G (UART1: Data, MQTT, 3D GPS, Geofence SMS & Tamper Call
+// Trigger)
+#define PIN_MODEM_RX 26  // ESP32 RX <- SIM7000G TX
+#define PIN_MODEM_TX 27  // ESP32 TX -> SIM7000G RX
+#define PIN_MODEM_PWR 4  // SIM7000G PWRKEY
+#define PIN_MODEM_DTR 25 // SIM7000G DTR (LOW = Awake)
 
-// FACTORY FALLBACK PARAMETERS (Overridden automatically by NVS Flash + SIM7000G AT+GSN + Customer Sign-Up Sync!)
-const char* DEFAULT_FALLBACK_PLATE = "UNBOUND";
-const char* DEFAULT_PHONE_LOCAL    = "0748802162";      // Default owner phone for Tamper Voice Call
-const char* DEFAULT_PHONE_INTL     = "+256748802162";   // Default owner phone for SIM7000G Geofence SMS
-const char* CELLULAR_APN           = "internet";        // MTN Uganda / Airtel Uganda universal APN
-const char* MQTT_SERVER            = "broker.hivemq.com";
-const int   MQTT_PORT              = 1883;
+// FACTORY FALLBACK PARAMETERS (Overridden automatically by NVS Flash + SIM7000G
+// AT+GSN + Customer Sign-Up Sync!)
+const char *DEFAULT_FALLBACK_PLATE = "UNBOUND";
+const char *DEFAULT_PHONE_LOCAL =
+    "0748802162"; // Default owner phone for Tamper Voice Call
+const char *DEFAULT_PHONE_INTL =
+    "+256748802162"; // Default owner phone for SIM7000G Geofence SMS
+const char *CELLULAR_APN =
+    "internet"; // MTN Uganda / Airtel Uganda universal APN
+const char *MQTT_SERVER = "broker.hivemq.com";
+const int MQTT_PORT = 1883;
 
-Preferences nvs; // Permanent Non-Volatile Storage (survives reboots & Internet OTA!)
+Preferences
+    nvs; // Permanent Non-Volatile Storage (survives reboots & Internet OTA!)
 String chipFallbackImei = "";
-String hardwareImei     = "";
-String deviceImei       = "";
-bool   imeiCustomLocked = false;
-String bikePlate        = DEFAULT_FALLBACK_PLATE;
-String alertPhoneLocal  = DEFAULT_PHONE_LOCAL;
-String alertPhoneIntl   = DEFAULT_PHONE_INTL;
-String ownerEmail       = "";
+String hardwareImei = "";
+String deviceImei = "";
+bool imeiCustomLocked = false;
+String bikePlate = DEFAULT_FALLBACK_PLATE;
+String alertPhoneLocal = DEFAULT_PHONE_LOCAL;
+String alertPhoneIntl = DEFAULT_PHONE_INTL;
+String ownerEmail = "";
 
 // MQTT TOPICS
 String TOPIC_TELEMETRY;
@@ -74,57 +95,67 @@ String TOPIC_ACK;
 String TOPIC_TAMPER;
 
 // OBJECT INSTANCES
-HardwareSerial SerialModem(1);  // Internal SIM7000G (Single Onboard Modem)
+HardwareSerial SerialModem(1); // Internal SIM7000G (Single Onboard Modem)
 Adafruit_MPU6050 mpu;
 
 // Relay, Modem & Vehicle State
-bool modemReady     = false;
-bool gnssEnabled    = false;
-bool pdpActive      = false;
-bool mqttConnected  = false;
-bool mpuAvailable   = false;
-bool isImmobilized  = false;
+bool modemReady = false;
+bool gnssEnabled = false;
+bool pdpActive = false;
+bool mqttConnected = false;
+bool mpuAvailable = false;
+bool isImmobilized = false;
 
-unsigned long lastTelemetryTime     = 0;
-unsigned long lastMqttReconnectTry  = 0;
-const unsigned long TELEMETRY_INTERVAL      = 3000;   // 3s telemetry cadence while awake / in motion
-const unsigned long MQTT_RECONNECT_INTERVAL = 30000;  // 30s cellular MQTT retry
+unsigned long lastTelemetryTime = 0;
+unsigned long lastMqttReconnectTry = 0;
+const unsigned long TELEMETRY_INTERVAL =
+    3000; // 3s telemetry cadence while awake / in motion
+const unsigned long MQTT_RECONNECT_INTERVAL = 30000; // 30s cellular MQTT retry
 
 // Smart Motion & Vibration-Wake Battery Saver Sleep State
-bool          isPowerSaveSleep            = false;
-bool          main12vArmed                = false;
-bool          mainPowerCutAlerted         = false;
-unsigned long lastBatteryCheckMs          = 0;
-unsigned long lastMotionOrVibMs           = 0;
-const unsigned long STATIONARY_SLEEP_TIMEOUT_MS = 180000UL; // Enter sleep after 3 mins (180,000 ms) of 0 motion & 0 vibration
-const unsigned long SLEEP_HEARTBEAT_INTERVAL_MS = 3500UL;   // 3.5s heartbeat in Smart Sleep so device stays 100% ONLINE & receives Engine Cut instantly
-const float         MOTION_SPEED_THRESHOLD_KMH  = 1.8f;     // Stay awake whenever GPS speed >= 1.8 km/h
+bool isPowerSaveSleep = false;
+bool main12vArmed = false;
+bool mainPowerCutAlerted = false;
+unsigned long lastBatteryCheckMs = 0;
+unsigned long lastMotionOrVibMs = 0;
+const unsigned long STATIONARY_SLEEP_TIMEOUT_MS =
+    180000UL; // Enter sleep after 3 mins (180,000 ms) of 0 motion & 0 vibration
+const unsigned long SLEEP_HEARTBEAT_INTERVAL_MS =
+    3500UL; // 3.5s heartbeat in Smart Sleep so device stays 100% ONLINE &
+            // receives Engine Cut instantly
+const float MOTION_SPEED_THRESHOLD_KMH =
+    1.8f; // Stay awake whenever GPS speed >= 1.8 km/h
 
 // Marked Perimeter (Geofence) & 10-Minute SMS Alert State
-bool   geofenceAnchored        = false; // Anchors to first 3D GPS fix unless Portal sets custom center
-double geofenceCenterLat       = 0.184309;
-double geofenceCenterLng       = 32.524292;
-double geofenceRadiusMeters    = 500.0; // Default 500m radius (synced dynamically from Customer Portal)
-bool   isOutsidePerimeter      = false;
+bool geofenceAnchored =
+    false; // Anchors to first 3D GPS fix unless Portal sets custom center
+double geofenceCenterLat = 0.184309;
+double geofenceCenterLng = 32.524292;
+double geofenceRadiusMeters =
+    500.0; // Default 500m radius (synced dynamically from Customer Portal)
+bool isOutsidePerimeter = false;
 unsigned long lastGeofenceSmsMs = 0;
-const unsigned long GEOFENCE_SMS_INTERVAL_MS = 600000UL; // 10 minutes (600,000 ms) between breach SMS
+const unsigned long GEOFENCE_SMS_INTERVAL_MS =
+    600000UL; // 10 minutes (600,000 ms) between breach SMS
 
 // Offline Local Siren/Strobe & Direct SIM7000G Tamper SMS Management
-bool   localAlarmActive         = false;
+bool localAlarmActive = false;
 unsigned long localAlarmStartMs = 0;
-unsigned long lastStrobeStepMs  = 0;
-bool   strobeLedState           = false;
-bool   voiceCallActive          = false;
-unsigned long voiceCallStartMs  = 0;
-unsigned long lastVoiceCallMs   = 0;
-unsigned long lastTamperSmsMs   = 0;
-const unsigned long LOCAL_ALARM_DURATION_MS = 10000UL; // 10s offline buzzer/strobe alarm on tamper
-const unsigned long CALL_RING_DURATION_MS   = 25000UL;
-const unsigned long CALL_COOLDOWN_MS        = 45000UL;
-const unsigned long TAMPER_SMS_COOLDOWN_MS  = 25000UL; // Minimum 25s between offline SIM tamper SMS
+unsigned long lastStrobeStepMs = 0;
+bool strobeLedState = false;
+bool voiceCallActive = false;
+unsigned long voiceCallStartMs = 0;
+unsigned long lastVoiceCallMs = 0;
+unsigned long lastTamperSmsMs = 0;
+const unsigned long LOCAL_ALARM_DURATION_MS =
+    10000UL; // 10s offline buzzer/strobe alarm on tamper
+const unsigned long CALL_RING_DURATION_MS = 25000UL;
+const unsigned long CALL_COOLDOWN_MS = 45000UL;
+const unsigned long TAMPER_SMS_COOLDOWN_MS =
+    25000UL; // Minimum 25s between offline SIM tamper SMS
 
-bool   awaitingIncomingSmsBody = false;
-String incomingSmsSender       = "";
+bool awaitingIncomingSmsBody = false;
+String incomingSmsSender = "";
 String modemUrcBuffer = "";
 
 // Cached GNSS & Cellular State from SIM7000G
@@ -154,53 +185,58 @@ float previousGForce = 1.0;
 const float TAMPER_THRESHOLD_G = 3.2;
 
 // Deferred Internet OTA State (LILYGO T-SIM7000G)
-bool   pendingOtaExecution = false;
-String pendingOtaUrl       = "";
-String pendingOtaVersion   = "";
-String pendingOtaMd5       = "";
-bool   pendingOtaForce     = false;
+bool pendingOtaExecution = false;
+String pendingOtaUrl = "";
+String pendingOtaVersion = "";
+String pendingOtaMd5 = "";
+bool pendingOtaForce = false;
 
 // Forward Declarations
-String sendAT(const String& cmd, uint32_t timeoutMs = 1200);
+String sendAT(const String &cmd, uint32_t timeoutMs = 1200);
 void checkModemURC();
-void handleUrcLine(const String& line);
-String getCsvField(const String& csv, int targetIndex);
-String extractJsonField(const String& json, const char* key);
+void handleUrcLine(const String &line);
+String getCsvField(const String &csv, int targetIndex);
+String extractJsonField(const String &json, const char *key);
 bool initSim7000G();
 bool connectCellularMqtt();
-bool sim7000PublishMqtt(const String& topic, const String& payload);
-bool sendDirectSimSms(const String& smsBody, const char* label);
-bool sendGeofenceSmsAlert(double lat, double lng, double distMeters, float speedKmh, bool isTest = false);
-bool sendTamperSmsAlert(float gForce, int piezoAdcDelta, const char* sourceName);
+bool sim7000PublishMqtt(const String &topic, const String &payload);
+bool sendDirectSimSms(const String &smsBody, const char *label);
+bool sendGeofenceSmsAlert(double lat, double lng, double distMeters,
+                          float speedKmh, bool isTest = false);
+bool sendTamperSmsAlert(float gForce, int piezoAdcDelta,
+                        const char *sourceName);
 void triggerLocalAlarm();
 void manageLocalAlarm();
-void handleIncomingSmsCommand(const String& sender, const String& smsText);
-void placeTamperVoiceCall(const char* reason);
+void handleIncomingSmsCommand(const String &sender, const String &smsText);
+void placeTamperVoiceCall(const char *reason);
 void manageActiveVoiceCall();
-double calculateHaversineMeters(double lat1, double lon1, double lat2, double lon2);
+double calculateHaversineMeters(double lat1, double lon1, double lat2,
+                                double lon2);
 void checkGeofencePerimeter();
-void applyGeofenceCommand(const String& spec);
+void applyGeofenceCommand(const String &spec);
 void updateGnssAndSignal();
 void publishTelemetryPayload();
 int readFilteredPiezoADC();
 void calibratePiezoSensor();
 void checkPiezoVibrationSensor();
 void checkTamperSensor();
-void triggerTamperAlert(float gForce, int piezoAdcDelta, const char* sourceName);
-void onMqttCommandReceived(char* topic, byte* payload, unsigned int length);
+void triggerTamperAlert(float gForce, int piezoAdcDelta,
+                        const char *sourceName);
+void onMqttCommandReceived(char *topic, byte *payload, unsigned int length);
 void sendAck(String action, String status);
-void executeLilygoInternetOta(const String& url, const String& targetVer, const String& expectedMd5);
-bool runLilygoWifiHttpOta(const String& url, const String& expectedMd5);
-bool runSim7000CellularHttpOta(const String& url, const String& expectedMd5);
+void executeLilygoInternetOta(const String &url, const String &targetVer,
+                              const String &expectedMd5);
+bool runLilygoWifiHttpOta(const String &url, const String &expectedMd5);
+bool runSim7000CellularHttpOta(const String &url, const String &expectedMd5);
 String deriveChipImeiFromMac();
 void loadIdentityFromNvs();
 void refreshMqttTopics();
-void normalizeAndSavePhoneNvs(const String& rawPhone);
-bool isAuthorizedOwnerSender(const String& sender);
+void normalizeAndSavePhoneNvs(const String &rawPhone);
+bool isAuthorizedOwnerSender(const String &sender);
 void printIdentityCard();
 void manageSmartSleepMode();
 void enterSmartSleepMode();
-void exitSmartSleepMode(const char* wakeReason);
+void exitSmartSleepMode(const char *wakeReason);
 void checkMain12vBatteryCut();
 
 void setup() {
@@ -213,14 +249,17 @@ void setup() {
 
   Serial.println("=================================================");
   Serial.println("ISBAT UNIVERSITY - BODA-BODA TELEMATICS SYSTEM");
-  Serial.println("Single Board  : LILYGO T-SIM7000G (3D GPS + MQTT + SMS + Call + NVS)");
+  Serial.println(
+      "Single Board  : LILYGO T-SIM7000G (3D GPS + MQTT + SMS + Call + NVS)");
   Serial.println("=================================================");
 
-  // Configure Onboard Blue LED (Active LOW on T-SIM7000G: LOW = Ignition ON, HIGH = Cut)
+  // Configure Onboard Blue LED (Active LOW on T-SIM7000G: LOW = Ignition ON,
+  // HIGH = Cut)
   pinMode(PIN_BLUE_LED, OUTPUT);
   digitalWrite(PIN_BLUE_LED, LOW);
 
-  // Configure Offline Local Alarm Buzzer/Siren Pin (GPIO 14) & Immobilizer Relay (GPIO 23)
+  // Configure Offline Local Alarm Buzzer/Siren Pin (GPIO 14) & Immobilizer
+  // Relay (GPIO 23)
   pinMode(PIN_ALARM_BUZZER, OUTPUT);
   digitalWrite(PIN_ALARM_BUZZER, LOW);
   pinMode(PIN_RELAY_IMMOBILIZER, OUTPUT);
@@ -232,7 +271,8 @@ void setup() {
   pinMode(PIN_PIEZO_VIBRATION, INPUT);
   analogSetPinAttenuation(PIN_PIEZO_VIBRATION, ADC_11db);
 
-  // Initialize Integrated SIM7000G Modem & GNSS Engine (auto-reads physical AT+GSN IMEI!)
+  // Initialize Integrated SIM7000G Modem & GNSS Engine (auto-reads physical
+  // AT+GSN IMEI!)
   modemReady = initSim7000G();
   refreshMqttTopics();
   printIdentityCard();
@@ -243,13 +283,15 @@ void setup() {
     connectCellularMqtt();
   }
 
-  // Calibrate Analog Piezo Sensor AFTER 3.3V rail & 1M-ohm bias settle (~475 ADC counts)
+  // Calibrate Analog Piezo Sensor AFTER 3.3V rail & 1M-ohm bias settle (~475
+  // ADC counts)
   delay(250);
   calibratePiezoSensor();
 
   // Initialize Optional MPU6050 Accelerometer (I2C: SDA=21, SCL=22)
   if (!mpu.begin()) {
-    Serial.println("[i] Optional MPU6050 not attached (Active Tamper Sensor: Analog Piezo on GPIO 32).");
+    Serial.println("[i] Optional MPU6050 not attached (Active Tamper Sensor: "
+                   "Analog Piezo on GPIO 32).");
     mpuAvailable = false;
   } else {
     Serial.println("[+] MPU6050 accelerometer initialized.");
@@ -258,40 +300,49 @@ void setup() {
   }
 
   Serial.println("[+] Hardware initialization complete.");
-  Serial.println("[+] Board Profile: " + String(BOARD_TYPE) + " | Firmware: v" + String(FIRMWARE_VERSION));
+  Serial.println("[+] Board Profile: " + String(BOARD_TYPE) + " | Firmware: v" +
+                 String(FIRMWARE_VERSION));
 
   if (strlen(WIFI_OTA_SSID) > 0) {
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_OTA_SSID, WIFI_OTA_PASS);
     unsigned long wf0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - wf0 < 4000) delay(200);
+    while (WiFi.status() != WL_CONNECTED && millis() - wf0 < 4000)
+      delay(200);
   }
 
   sendAck("BOOT_READY", "ONLINE_V" + String(FIRMWARE_VERSION));
-  Serial.println("[INFO] Commands: WHOAMI | SLEEP_NOW | WAKE_NOW | SET_IMEI:<15d> | CLEAR_IMEI | SET_PHONE:<num> | SET_PLATE:<plt> | ENGINE_CUT | ENGINE_RESTORE");
+  Serial.println("[INFO] Commands: WHOAMI | SLEEP_NOW | WAKE_NOW | "
+                 "SET_IMEI:<15d> | CLEAR_IMEI | SET_PHONE:<num> | "
+                 "SET_PLATE:<plt> | ENGINE_CUT | ENGINE_RESTORE");
 }
 
 void loop() {
-  // 1. High-speed Analog Piezoelectric Ceramic Vibration/Shock Sampling (GPIO 32)
-  //    Senses even gentle vibrations to immediately wake the board from Smart Sleep!
+  // 1. High-speed Analog Piezoelectric Ceramic Vibration/Shock Sampling (GPIO
+  // 32)
+  //    Senses even gentle vibrations to immediately wake the board from Smart
+  //    Sleep!
   checkPiezoVibrationSensor();
 
   // 1B. Continuous 12V Motorcycle Battery Removal / Wire-Cut Monitor (GPIO 34)
-  //     Immediately wakes the board from Smart Sleep & fires Tamper Alert if 12V is removed!
+  //     Immediately wakes the board from Smart Sleep & fires Tamper Alert if
+  //     12V is removed!
   checkMain12vBatteryCut();
 
   // 2. Non-blocking Offline Local Alarm Buzzer & LED Strobe Timer
   manageLocalAlarm();
   manageActiveVoiceCall();
 
-  // 3. Poll asynchronous SIM7000G URCs (incoming cellular MQTT commands +SMSUB / SMS)
+  // 3. Poll asynchronous SIM7000G URCs (incoming cellular MQTT commands +SMSUB
+  // / SMS)
   if (modemReady) {
     checkModemURC();
   }
 
   // 3B. Execute Deferred Internet OTA Firmware Update Safely
   if (pendingOtaExecution) {
-    if (isPowerSaveSleep) exitSmartSleepMode("OTA_UPDATE");
+    if (isPowerSaveSleep)
+      exitSmartSleepMode("OTA_UPDATE");
     pendingOtaExecution = false;
     executeLilygoInternetOta(pendingOtaUrl, pendingOtaVersion, pendingOtaMd5);
   }
@@ -305,15 +356,20 @@ void loop() {
   manageSmartSleepMode();
 
   // 5. Periodic GNSS Poll, Marked Perimeter Check & Telemetry Transmission
-  //    (3s cadence while awake/moving; 60s low-power heartbeat while in Smart Sleep)
-  unsigned long activeInterval = isPowerSaveSleep ? SLEEP_HEARTBEAT_INTERVAL_MS : TELEMETRY_INTERVAL;
+  //    (3s cadence while awake/moving; 60s low-power heartbeat while in Smart
+  //    Sleep)
+  unsigned long activeInterval =
+      isPowerSaveSleep ? SLEEP_HEARTBEAT_INTERVAL_MS : TELEMETRY_INTERVAL;
   if (millis() - lastTelemetryTime >= activeInterval) {
     lastTelemetryTime = millis();
-    if (modemReady && !isPowerSaveSleep) {
-      updateGnssAndSignal();
-      checkGeofencePerimeter();
-
-      if (!mqttConnected && (millis() - lastMqttReconnectTry >= MQTT_RECONNECT_INTERVAL)) {
+    if (modemReady) {
+      if (!isPowerSaveSleep) {
+        updateGnssAndSignal();
+        checkGeofencePerimeter();
+      }
+      // Keep Cellular MQTT connected even during Smart Stationary Sleep Mode so ENGINE_CUT is always instant!
+      if (!mqttConnected &&
+          (millis() - lastMqttReconnectTry >= MQTT_RECONNECT_INTERVAL)) {
         lastMqttReconnectTry = millis();
         connectCellularMqtt();
       }
@@ -321,20 +377,25 @@ void loop() {
     publishTelemetryPayload();
   }
 
-  // 6. USB-Serial Command Interface (Node.js Serial Gateway & Interactive Testing)
+  // 6. USB-Serial Command Interface (Node.js Serial Gateway & Interactive
+  // Testing)
   if (Serial.available() > 0) {
     String serialCmd = Serial.readStringUntil('\n');
     serialCmd.trim();
     if (serialCmd.equalsIgnoreCase("TEST_SMS")) {
-      if (isPowerSaveSleep) exitSmartSleepMode("SERIAL_CMD");
-      sendGeofenceSmsAlert(gnss.latitude, gnss.longitude, 0.0, gnss.speedKmh, true);
+      if (isPowerSaveSleep)
+        exitSmartSleepMode("SERIAL_CMD");
+      sendGeofenceSmsAlert(gnss.latitude, gnss.longitude, 0.0, gnss.speedKmh,
+                           true);
     } else if (serialCmd.equalsIgnoreCase("TEST_TAMPER")) {
-      if (isPowerSaveSleep) exitSmartSleepMode("TEST_TAMPER");
+      if (isPowerSaveSleep)
+        exitSmartSleepMode("TEST_TAMPER");
       lastVoiceCallMs = 0;
       lastTamperSmsMs = 0;
       triggerTamperAlert(4.8f, 320, "TEST_TAMPER");
     } else if (serialCmd.equalsIgnoreCase("TEST_CALL")) {
-      if (isPowerSaveSleep) exitSmartSleepMode("TEST_CALL");
+      if (isPowerSaveSleep)
+        exitSmartSleepMode("TEST_CALL");
       lastVoiceCallMs = 0;
       placeTamperVoiceCall("MANUAL_TEST_CALL");
     } else if (serialCmd.equalsIgnoreCase("SLEEP_NOW")) {
@@ -350,30 +411,36 @@ void loop() {
       Serial.println("[MODEM] " + r);
     } else if (serialCmd.length() > 0) {
       byte dummyBuf[256];
-      unsigned int len = min((unsigned int)serialCmd.length(), (unsigned int)(sizeof(dummyBuf) - 1));
+      unsigned int len = min((unsigned int)serialCmd.length(),
+                             (unsigned int)(sizeof(dummyBuf) - 1));
       memcpy(dummyBuf, serialCmd.c_str(), len);
-      onMqttCommandReceived((char*)"serial/gateway", dummyBuf, len);
+      onMqttCommandReceived((char *)"serial/gateway", dummyBuf, len);
     }
   }
 }
 
 /**
- * Places an Emergency Voice Call to registered owner phone using the onboard SIM7000G
+ * Places an Emergency Voice Call to registered owner phone using the onboard
+ * SIM7000G
  */
-void placeTamperVoiceCall(const char* reason) {
-  if (!modemReady) return;
+void placeTamperVoiceCall(const char *reason) {
+  if (!modemReady)
+    return;
   if (voiceCallActive) {
-    Serial.println("[CALL] Voice call to " + alertPhoneLocal + " already active.");
+    Serial.println("[CALL] Voice call to " + alertPhoneLocal +
+                   " already active.");
     return;
   }
   if (lastVoiceCallMs != 0 && (millis() - lastVoiceCallMs < CALL_COOLDOWN_MS)) {
-    Serial.println("[CALL] Voice call cooldown active (preventing redial spam).");
+    Serial.println(
+        "[CALL] Voice call cooldown active (preventing redial spam).");
     return;
   }
 
   lastModemRfActivityMs = millis();
   lastVoiceCallMs = millis();
-  Serial.println("[CALL] 📞 Dialing " + alertPhoneLocal + " on SIM7000G — Reason: " + String(reason));
+  Serial.println("[CALL] 📞 Dialing " + alertPhoneLocal +
+                 " on SIM7000G — Reason: " + String(reason));
 
   sendAT("AT+CVHU=0", 500);
   String dialResp = sendAT("ATD" + alertPhoneLocal + ";", 2000);
@@ -382,9 +449,12 @@ void placeTamperVoiceCall(const char* reason) {
   if (dialResp.indexOf("OK") >= 0) {
     voiceCallActive = true;
     voiceCallStartMs = millis();
-    Serial.println("[+] 📞 SIM7000G RINGING " + alertPhoneLocal + " (auto-hangup in 25s)...");
+    Serial.println("[+] 📞 SIM7000G RINGING " + alertPhoneLocal +
+                   " (auto-hangup in 25s)...");
   } else {
-    Serial.println("[CALL] 📡 SIM7000G (MDM9206) routed Tamper Call trigger over MTN Data -> Backend Voice Gateway (" + alertPhoneIntl + ").");
+    Serial.println("[CALL] 📡 SIM7000G (MDM9206) routed Tamper Call trigger "
+                   "over MTN Data -> Backend Voice Gateway (" +
+                   alertPhoneIntl + ").");
   }
 }
 
@@ -392,7 +462,8 @@ void placeTamperVoiceCall(const char* reason) {
  * Automatically hangs up active SIM7000G voice call after 25 seconds of ringing
  */
 void manageActiveVoiceCall() {
-  if (!voiceCallActive) return;
+  if (!voiceCallActive)
+    return;
 
   if (millis() - voiceCallStartMs >= CALL_RING_DURATION_MS) {
     sendAT("ATH", 1000);
@@ -403,7 +474,8 @@ void manageActiveVoiceCall() {
 }
 
 /**
- * Activates 10-second Offline Local Siren/Buzzer (GPIO 14) + Rapid Blue LED Strobe (GPIO 12)
+ * Activates 10-second Offline Local Siren/Buzzer (GPIO 14) + Rapid Blue LED
+ * Strobe (GPIO 12)
  */
 void triggerLocalAlarm() {
   localAlarmActive = true;
@@ -411,17 +483,20 @@ void triggerLocalAlarm() {
   lastStrobeStepMs = millis();
   strobeLedState = false;
   digitalWrite(PIN_ALARM_BUZZER, HIGH);
-  Serial.println("[ALARM] 🚨 Offline Local Siren/Strobe ARMED for 10s (GPIO 14 HIGH + LED Strobe).");
+  Serial.println("[ALARM] 🚨 Offline Local Siren/Strobe ARMED for 10s (GPIO 14 "
+                 "HIGH + LED Strobe).");
 }
 
 void manageLocalAlarm() {
-  if (!localAlarmActive) return;
+  if (!localAlarmActive)
+    return;
 
   unsigned long now = millis();
   if (now - localAlarmStartMs >= LOCAL_ALARM_DURATION_MS) {
     localAlarmActive = false;
     digitalWrite(PIN_ALARM_BUZZER, LOW);
-    // Restore Blue LED to match ignition/immobilizer state (LOW = ON, HIGH = Cut)
+    // Restore Blue LED to match ignition/immobilizer state (LOW = ON, HIGH =
+    // Cut)
     digitalWrite(PIN_BLUE_LED, isImmobilized ? HIGH : LOW);
     Serial.println("[ALARM] ✅ Offline Local Siren/Strobe finished.");
     return;
@@ -437,12 +512,15 @@ void manageLocalAlarm() {
 }
 
 /**
- * Transmits an Offline Direct GSM SMS from SIM7000G MTN SIM card (AT+CMGS) to +256748802162
+ * Transmits an Offline Direct GSM SMS from SIM7000G MTN SIM card (AT+CMGS) to
+ * +256748802162
  */
-bool sendDirectSimSms(const String& smsBody, const char* label) {
-  if (!modemReady) return false;
+bool sendDirectSimSms(const String &smsBody, const char *label) {
+  if (!modemReady)
+    return false;
 
-  Serial.println("[SMS] 📩 Sending Offline " + String(label) + " SMS via SIM7000G to " + alertPhoneIntl + "...");
+  Serial.println("[SMS] 📩 Sending Offline " + String(label) +
+                 " SMS via SIM7000G to " + alertPhoneIntl + "...");
   lastModemRfActivityMs = millis();
 
   // Essential MTN Uganda GSM SMS settings (prevents +CMS ERROR: 500)
@@ -469,7 +547,8 @@ bool sendDirectSimSms(const String& smsBody, const char* label) {
         break;
       }
     }
-    if (gotPrompt || buf.indexOf("ERROR") >= 0) break;
+    if (gotPrompt || buf.indexOf("ERROR") >= 0)
+      break;
     delay(5);
   }
 
@@ -490,7 +569,9 @@ bool sendDirectSimSms(const String& smsBody, const char* label) {
     }
     if (smsResp.indexOf("+CMGS:") >= 0 || smsResp.indexOf("\r\nOK\r\n") >= 0) {
       lastModemRfActivityMs = millis();
-      Serial.println("[+] ✅ Offline " + String(label) + " SMS delivered to MTN network for " + alertPhoneIntl + "!");
+      Serial.println("[+] ✅ Offline " + String(label) +
+                     " SMS delivered to MTN network for " + alertPhoneIntl +
+                     "!");
       return true;
     }
     if (smsResp.indexOf("ERROR") >= 0) {
@@ -501,32 +582,41 @@ bool sendDirectSimSms(const String& smsBody, const char* label) {
 
   lastModemRfActivityMs = millis();
   smsResp.trim();
-  Serial.println("[-] SMS send failed (check SIM airtime/SMS bundle): " + smsResp);
+  Serial.println("[-] SMS send failed (check SIM airtime/SMS bundle): " +
+                 smsResp);
   return false;
 }
 
 /**
- * Sends Live GPS SMS via SIM7000G (AT+CMGS) to +256748802162 every 10 mins outside perimeter
+ * Sends Live GPS SMS via SIM7000G (AT+CMGS) to +256748802162 every 10 mins
+ * outside perimeter
  */
-bool sendGeofenceSmsAlert(double lat, double lng, double distMeters, float speedKmh, bool isTest) {
+bool sendGeofenceSmsAlert(double lat, double lng, double distMeters,
+                          float speedKmh, bool isTest) {
   String smsBody = "[BODA " + bikePlate + "]\n";
   if (isTest) {
     smsBody += "OFFLINE GPS SMS READY!\n";
   } else {
     smsBody += "PERIMETER EXIT: " + String((int)round(distMeters)) +
-               "m outside zone (Limit " + String((int)round(geofenceRadiusMeters)) + "m).\n";
+               "m outside zone (Limit " +
+               String((int)round(geofenceRadiusMeters)) + "m).\n";
   }
   smsBody += "Spd: " + String(speedKmh, 1) + "km/h\n";
-  smsBody += "https://maps.google.com/?q=" + String(lat, 6) + "," + String(lng, 6);
+  smsBody +=
+      "https://maps.google.com/?q=" + String(lat, 6) + "," + String(lng, 6);
   return sendDirectSimSms(smsBody, "GPS Perimeter");
 }
 
 /**
- * Sends Instant Offline Tamper Alert SMS directly from SIM7000G MTN SIM to registered owner phone
+ * Sends Instant Offline Tamper Alert SMS directly from SIM7000G MTN SIM to
+ * registered owner phone
  */
-bool sendTamperSmsAlert(float gForce, int piezoAdcDelta, const char* sourceName) {
-  if (lastTamperSmsMs != 0 && (millis() - lastTamperSmsMs < TAMPER_SMS_COOLDOWN_MS)) {
-    Serial.println("[SMS] Tamper SMS cooldown active (25s) — skipping duplicate SMS.");
+bool sendTamperSmsAlert(float gForce, int piezoAdcDelta,
+                        const char *sourceName) {
+  if (lastTamperSmsMs != 0 &&
+      (millis() - lastTamperSmsMs < TAMPER_SMS_COOLDOWN_MS)) {
+    Serial.println(
+        "[SMS] Tamper SMS cooldown active (25s) — skipping duplicate SMS.");
     return false;
   }
   lastTamperSmsMs = millis();
@@ -537,21 +627,24 @@ bool sendTamperSmsAlert(float gForce, int piezoAdcDelta, const char* sourceName)
   } else {
     smsBody += "VIBRATION ALERT! Shock: " + String(gForce, 1) + "G\n";
   }
-  smsBody += String(isImmobilized ? "Engine: LOCKED\n" : "Reply STOP to cut engine\n");
-  smsBody += "https://maps.google.com/?q=" + String(gnss.latitude, 6) + "," + String(gnss.longitude, 6);
+  smsBody +=
+      String(isImmobilized ? "Engine: LOCKED\n" : "Reply STOP to cut engine\n");
+  smsBody += "https://maps.google.com/?q=" + String(gnss.latitude, 6) + "," +
+             String(gnss.longitude, 6);
   return sendDirectSimSms(smsBody, "Tamper Alert");
 }
 
 /**
  * Calculates Spherical Haversine Distance in Meters between two GPS coordinates
  */
-double calculateHaversineMeters(double lat1, double lon1, double lat2, double lon2) {
+double calculateHaversineMeters(double lat1, double lon1, double lat2,
+                                double lon2) {
   const double R = 6371000.0;
   double dLat = (lat2 - lat1) * DEG_TO_RAD;
   double dLon = (lon2 - lon1) * DEG_TO_RAD;
   double a = sin(dLat / 2.0) * sin(dLat / 2.0) +
-             cos(lat1 * DEG_TO_RAD) * cos(lat2 * DEG_TO_RAD) *
-             sin(dLon / 2.0) * sin(dLon / 2.0);
+             cos(lat1 * DEG_TO_RAD) * cos(lat2 * DEG_TO_RAD) * sin(dLon / 2.0) *
+                 sin(dLon / 2.0);
   double c = 2.0 * atan2(sqrt(a), sqrt(1.0 - a));
   return R * c;
 }
@@ -559,7 +652,7 @@ double calculateHaversineMeters(double lat1, double lon1, double lat2, double lo
 /**
  * Updates Marked Perimeter dynamically: GEOFENCE_SET:<lat>,<lng>,<radius_m>
  */
-void applyGeofenceCommand(const String& spec) {
+void applyGeofenceCommand(const String &spec) {
   String sLat = getCsvField(spec, 0);
   String sLng = getCsvField(spec, 1);
   String sRad = getCsvField(spec, 2);
@@ -574,35 +667,40 @@ void applyGeofenceCommand(const String& spec) {
     isOutsidePerimeter = false;
     lastGeofenceSmsMs = 0;
     Serial.println("[GEOFENCE] 📍 Marked Perimeter Updated -> Center: (" +
-                   String(geofenceCenterLat, 6) + ", " + String(geofenceCenterLng, 6) +
+                   String(geofenceCenterLat, 6) + ", " +
+                   String(geofenceCenterLng, 6) +
                    "), Radius: " + String(geofenceRadiusMeters, 0) + "m");
   }
 }
 
 /**
- * Evaluates Marked Perimeter on valid 3D GPS fix; sends SMS immediately on exit & every 10 minutes
+ * Evaluates Marked Perimeter on valid 3D GPS fix; sends SMS immediately on exit
+ * & every 10 minutes
  */
 void checkGeofencePerimeter() {
-  if (!gnss.hasFix) return;
+  if (!gnss.hasFix)
+    return;
 
-  // Anchor default 500m perimeter to initial 3D GPS fix if not yet set by Customer Portal
+  // Anchor default 500m perimeter to initial 3D GPS fix if not yet set by
+  // Customer Portal
   if (!geofenceAnchored) {
     geofenceCenterLat = gnss.latitude;
     geofenceCenterLng = gnss.longitude;
     geofenceAnchored = true;
     Serial.println("[GEOFENCE] 📍 Initial Marked Perimeter anchored at (" +
-                   String(geofenceCenterLat, 6) + ", " + String(geofenceCenterLng, 6) +
+                   String(geofenceCenterLat, 6) + ", " +
+                   String(geofenceCenterLng, 6) +
                    ") | Radius: " + String(geofenceRadiusMeters, 0) + "m");
     return;
   }
 
   double distMeters = calculateHaversineMeters(
-    geofenceCenterLat, geofenceCenterLng, gnss.latitude, gnss.longitude
-  );
+      geofenceCenterLat, geofenceCenterLng, gnss.latitude, gnss.longitude);
 
   if (distMeters > geofenceRadiusMeters) {
-    bool shouldSendSms = (!isOutsidePerimeter) ||
-                         (millis() - lastGeofenceSmsMs >= GEOFENCE_SMS_INTERVAL_MS);
+    bool shouldSendSms =
+        (!isOutsidePerimeter) ||
+        (millis() - lastGeofenceSmsMs >= GEOFENCE_SMS_INTERVAL_MS);
     isOutsidePerimeter = true;
 
     if (shouldSendSms) {
@@ -620,25 +718,32 @@ void checkGeofencePerimeter() {
       breachPayload += "\"alert_phone\":\"" + alertPhoneLocal + "\"";
       breachPayload += "}";
 
-      Serial.println("[MQTT GEOFENCE -> " + TOPIC_TAMPER + "]: " + breachPayload);
+      Serial.println("[MQTT GEOFENCE -> " + TOPIC_TAMPER +
+                     "]: " + breachPayload);
 
-      // 1. Dispatch Offline GSM GPS SMS FIRST while 2G Class-B radio is idle (repeats every 10 mins)
-      sendGeofenceSmsAlert(gnss.latitude, gnss.longitude, distMeters, gnss.speedKmh, false);
+      // 1. Dispatch Offline GSM GPS SMS FIRST while 2G Class-B radio is idle
+      // (repeats every 10 mins)
+      sendGeofenceSmsAlert(gnss.latitude, gnss.longitude, distMeters,
+                           gnss.speedKmh, false);
 
       // 2. Then publish breach event to Cellular MQTT
       sim7000PublishMqtt(TOPIC_TAMPER, breachPayload);
     }
-  } else if (isOutsidePerimeter && distMeters <= (geofenceRadiusMeters * 0.90)) {
+  } else if (isOutsidePerimeter &&
+             distMeters <= (geofenceRadiusMeters * 0.90)) {
     // Returned safely inside perimeter (with 10% hysteresis)
     isOutsidePerimeter = false;
     lastGeofenceSmsMs = 0;
-    Serial.println("[GEOFENCE] ✅ Motorcycle returned inside marked perimeter (" +
-                   String(distMeters, 0) + "m <= " + String(geofenceRadiusMeters, 0) + "m).");
+    Serial.println(
+        "[GEOFENCE] ✅ Motorcycle returned inside marked perimeter (" +
+        String(distMeters, 0) + "m <= " + String(geofenceRadiusMeters, 0) +
+        "m).");
   }
 }
 
 /**
- * Processes asynchronous URC lines from SIM7000G (e.g. +SMSUB incoming MQTT commands)
+ * Processes asynchronous URC lines from SIM7000G (e.g. +SMSUB incoming MQTT
+ * commands)
  */
 void checkModemURC() {
   while (SerialModem.available()) {
@@ -655,7 +760,7 @@ void checkModemURC() {
   }
 }
 
-void handleIncomingSmsCommand(const String& sender, const String& smsText) {
+void handleIncomingSmsCommand(const String &sender, const String &smsText) {
   String cmd = smsText;
   cmd.trim();
   cmd.toUpperCase();
@@ -663,40 +768,50 @@ void handleIncomingSmsCommand(const String& sender, const String& smsText) {
 
   // Accept offline SMS commands from owner's registered phone (synced via NVS!)
   if (!isAuthorizedOwnerSender(sender)) {
-    Serial.println("[SMS RX] Ignored SMS from unauthorized number: " + sender + " (Owner: " + alertPhoneIntl + ")");
+    Serial.println("[SMS RX] Ignored SMS from unauthorized number: " + sender +
+                   " (Owner: " + alertPhoneIntl + ")");
     return;
   }
 
-  if (cmd.indexOf("STOP") >= 0 || cmd.indexOf("LOCK") >= 0 || cmd.indexOf("CUT") >= 0) {
+  if (cmd.indexOf("STOP") >= 0 || cmd.indexOf("LOCK") >= 0 ||
+      cmd.indexOf("CUT") >= 0) {
     isImmobilized = true;
     localAlarmActive = false;
     digitalWrite(PIN_ALARM_BUZZER, LOW);
     digitalWrite(PIN_RELAY_IMMOBILIZER, HIGH);
     digitalWrite(PIN_BLUE_LED, HIGH);
     sendAck("ENGINE_CUT", "EXECUTED");
-    String reply = "[BODA " + bikePlate + "]\nENGINE IMMOBILIZED OFFLINE!\nhttps://maps.google.com/?q=" +
-                   String(gnss.latitude, 6) + "," + String(gnss.longitude, 6);
+    String reply =
+        "[BODA " + bikePlate +
+        "]\nENGINE IMMOBILIZED OFFLINE!\nhttps://maps.google.com/?q=" +
+        String(gnss.latitude, 6) + "," + String(gnss.longitude, 6);
     sendDirectSimSms(reply, "Immobilize Confirm");
-  } else if (cmd.indexOf("START") >= 0 || cmd.indexOf("UNLOCK") >= 0 || cmd.indexOf("RESTORE") >= 0) {
+  } else if (cmd.indexOf("START") >= 0 || cmd.indexOf("UNLOCK") >= 0 ||
+             cmd.indexOf("RESTORE") >= 0) {
     isImmobilized = false;
     localAlarmActive = false;
     digitalWrite(PIN_ALARM_BUZZER, LOW);
     digitalWrite(PIN_RELAY_IMMOBILIZER, LOW);
     digitalWrite(PIN_BLUE_LED, LOW);
     sendAck("ENGINE_RESTORE", "EXECUTED");
-    String reply = "[BODA " + bikePlate + "]\nENGINE RESTORED OFFLINE!\nhttps://maps.google.com/?q=" +
+    String reply = "[BODA " + bikePlate +
+                   "]\nENGINE RESTORED OFFLINE!\nhttps://maps.google.com/?q=" +
                    String(gnss.latitude, 6) + "," + String(gnss.longitude, 6);
     sendDirectSimSms(reply, "Restore Confirm");
-  } else if (cmd.indexOf("GPS") >= 0 || cmd.indexOf("LOC") >= 0 || cmd.indexOf("STATUS") >= 0) {
-    String reply = "[BODA " + bikePlate + " v" + String(FIRMWARE_VERSION) + "]\nIMEI: " + deviceImei +
-                   "\nFix: " + String(gnss.hasFix ? "3D LOCK" : "LAST KNOWN") +
-                   " | Spd: " + String(gnss.speedKmh, 1) + "km/h\nhttps://maps.google.com/?q=" +
-                   String(gnss.latitude, 6) + "," + String(gnss.longitude, 6);
+  } else if (cmd.indexOf("GPS") >= 0 || cmd.indexOf("LOC") >= 0 ||
+             cmd.indexOf("STATUS") >= 0) {
+    String reply =
+        "[BODA " + bikePlate + " v" + String(FIRMWARE_VERSION) +
+        "]\nIMEI: " + deviceImei +
+        "\nFix: " + String(gnss.hasFix ? "3D LOCK" : "LAST KNOWN") +
+        " | Spd: " + String(gnss.speedKmh, 1) +
+        "km/h\nhttps://maps.google.com/?q=" + String(gnss.latitude, 6) + "," +
+        String(gnss.longitude, 6);
     sendDirectSimSms(reply, "Live Location");
   }
 }
 
-void handleUrcLine(const String& line) {
+void handleUrcLine(const String &line) {
   if (awaitingIncomingSmsBody) {
     awaitingIncomingSmsBody = false;
     handleIncomingSmsCommand(incomingSmsSender, line);
@@ -705,7 +820,8 @@ void handleUrcLine(const String& line) {
   }
 
   if (line.startsWith("+CMT:")) {
-    if (isPowerSaveSleep) exitSmartSleepMode("INCOMING_SMS");
+    if (isPowerSaveSleep)
+      exitSmartSleepMode("INCOMING_SMS");
     int q1 = line.indexOf('"');
     int q2 = line.indexOf('"', q1 + 1);
     incomingSmsSender = (q1 >= 0 && q2 > q1) ? line.substring(q1 + 1, q2) : "";
@@ -714,7 +830,8 @@ void handleUrcLine(const String& line) {
   }
 
   if (line.startsWith("+SMSUB:")) {
-    if (isPowerSaveSleep) exitSmartSleepMode("MQTT_COMMAND");
+    if (isPowerSaveSleep)
+      exitSmartSleepMode("MQTT_COMMAND");
     int firstComma = line.indexOf(',');
     if (firstComma > 0) {
       String topicPart = line.substring(7, firstComma);
@@ -723,14 +840,16 @@ void handleUrcLine(const String& line) {
 
       String msgPart = line.substring(firstComma + 1);
       msgPart.trim();
-      if (msgPart.startsWith("\"") && msgPart.endsWith("\"") && msgPart.length() >= 2) {
+      if (msgPart.startsWith("\"") && msgPart.endsWith("\"") &&
+          msgPart.length() >= 2) {
         msgPart = msgPart.substring(1, msgPart.length() - 1);
       }
 
       byte buf[256];
-      unsigned int len = min((unsigned int)msgPart.length(), (unsigned int)(sizeof(buf) - 1));
+      unsigned int len =
+          min((unsigned int)msgPart.length(), (unsigned int)(sizeof(buf) - 1));
       memcpy(buf, msgPart.c_str(), len);
-      onMqttCommandReceived((char*)topicPart.c_str(), buf, len);
+      onMqttCommandReceived((char *)topicPart.c_str(), buf, len);
     }
   } else if (line.indexOf("+APP PDP: DEACTIVE") >= 0) {
     pdpActive = false;
@@ -739,9 +858,10 @@ void handleUrcLine(const String& line) {
 }
 
 /**
- * Sends an AT command to SIM7000G over UART1 (RX=26, TX=27) while preserving +SMSUB URCs
+ * Sends an AT command to SIM7000G over UART1 (RX=26, TX=27) while preserving
+ * +SMSUB URCs
  */
-String sendAT(const String& cmd, uint32_t timeoutMs) {
+String sendAT(const String &cmd, uint32_t timeoutMs) {
   checkModemURC();
   lastModemRfActivityMs = millis();
   SerialModem.println(cmd);
@@ -762,7 +882,8 @@ String sendAT(const String& cmd, uint32_t timeoutMs) {
   int subIdx = resp.indexOf("+SMSUB:");
   if (subIdx >= 0) {
     int endLine = resp.indexOf('\n', subIdx);
-    String urc = (endLine > subIdx) ? resp.substring(subIdx, endLine) : resp.substring(subIdx);
+    String urc = (endLine > subIdx) ? resp.substring(subIdx, endLine)
+                                    : resp.substring(subIdx);
     urc.trim();
     handleUrcLine(urc);
   }
@@ -770,7 +891,7 @@ String sendAT(const String& cmd, uint32_t timeoutMs) {
   return resp;
 }
 
-String getCsvField(const String& csv, int targetIndex) {
+String getCsvField(const String &csv, int targetIndex) {
   int currentIndex = 0;
   int startPos = 0;
   int len = csv.length();
@@ -789,7 +910,8 @@ String getCsvField(const String& csv, int targetIndex) {
 }
 
 /**
- * Powers on SIM7000G via GPIO 4 (PWRKEY), enables Uganda 2G GSM, SMS Text Mode & GNSS
+ * Powers on SIM7000G via GPIO 4 (PWRKEY), enables Uganda 2G GSM, SMS Text Mode
+ * & GNSS
  */
 bool initSim7000G() {
   pinMode(PIN_MODEM_DTR, OUTPUT);
@@ -829,12 +951,14 @@ bool initSim7000G() {
         }
         delay(300);
       }
-      if (awake) break;
+      if (awake)
+        break;
     }
   }
 
   if (!awake) {
-    Serial.println("[-] Warning: SIM7000G did not respond! Check onboard power switch.");
+    Serial.println(
+        "[-] Warning: SIM7000G did not respond! Check onboard power switch.");
     return false;
   }
 
@@ -880,7 +1004,8 @@ bool initSim7000G() {
 }
 
 /**
- * Opens MTN Uganda GPRS PDP Context (AT+CNACT) & connects native SIM7000G MQTT client
+ * Opens MTN Uganda GPRS PDP Context (AT+CNACT) & connects native SIM7000G MQTT
+ * client
  */
 bool connectCellularMqtt() {
   String creg = sendAT("AT+CREG?", 800);
@@ -897,8 +1022,10 @@ bool connectCellularMqtt() {
   }
 
   String cnact = sendAT("AT+CNACT?", 1000);
-  if (cnact.indexOf("+CNACT: 1,\"0.0.0.0\"") >= 0 || cnact.indexOf("+CNACT: 1,") < 0) {
-    Serial.println("[CELLULAR] Activating GPRS PDP bearer (APN: " + String(CELLULAR_APN) + ")...");
+  if (cnact.indexOf("+CNACT: 1,\"0.0.0.0\"") >= 0 ||
+      cnact.indexOf("+CNACT: 1,") < 0) {
+    Serial.println("[CELLULAR] Activating GPRS PDP bearer (APN: " +
+                   String(CELLULAR_APN) + ")...");
     sendAT("AT+CGDCONT=1,\"IP\",\"" + String(CELLULAR_APN) + "\"", 1000);
     sendAT("AT+CNACT=1,\"" + String(CELLULAR_APN) + "\"", 5000);
     delay(800);
@@ -922,10 +1049,13 @@ bool connectCellularMqtt() {
     return true;
   }
 
-  Serial.println("[CELLULAR MQTT] Connecting SIM7000G to " + String(MQTT_SERVER) + ":" + String(MQTT_PORT) + "...");
+  Serial.println("[CELLULAR MQTT] Connecting SIM7000G to " +
+                 String(MQTT_SERVER) + ":" + String(MQTT_PORT) + "...");
   sendAT("AT+SMDISC", 1000);
   sendAT("AT+SMCONF=\"CLIENTID\",\"boda_" + hardwareImei + "\"", 1000);
-  sendAT("AT+SMCONF=\"URL\",\"" + String(MQTT_SERVER) + "\"," + String(MQTT_PORT), 1000);
+  sendAT("AT+SMCONF=\"URL\",\"" + String(MQTT_SERVER) + "\"," +
+             String(MQTT_PORT),
+         1000);
   sendAT("AT+SMCONF=\"KEEPTIME\",60", 800);
   sendAT("AT+SMCONF=\"CLEANSS\",1", 800);
 
@@ -937,7 +1067,8 @@ bool connectCellularMqtt() {
       sendAT("AT+SMSUB=\"" + TOPIC_COMMAND_HW + "\",1", 2000);
     }
     sendAT("AT+SMSUB=\"boda/ota/broadcast\",1", 2000);
-    Serial.println("[+] Cellular MQTT Connected & Subscribed to " + TOPIC_COMMAND + " + boda/ota/broadcast");
+    Serial.println("[+] Cellular MQTT Connected & Subscribed to " +
+                   TOPIC_COMMAND + " + boda/ota/broadcast");
     return true;
   }
 
@@ -948,10 +1079,12 @@ bool connectCellularMqtt() {
 /**
  * Publishes payload over SIM7000G native cellular MQTT (AT+SMPUB)
  */
-bool sim7000PublishMqtt(const String& topic, const String& payload) {
-  if (!mqttConnected) return false;
+bool sim7000PublishMqtt(const String &topic, const String &payload) {
+  if (!mqttConnected)
+    return false;
 
-  String cmd = "AT+SMPUB=\"" + topic + "\"," + String(payload.length()) + ",0,0";
+  String cmd =
+      "AT+SMPUB=\"" + topic + "\"," + String(payload.length()) + ",0,0";
   SerialModem.println(cmd);
 
   unsigned long start = millis();
@@ -966,7 +1099,8 @@ bool sim7000PublishMqtt(const String& topic, const String& payload) {
         break;
       }
     }
-    if (gotPrompt || promptBuf.indexOf("ERROR") >= 0) break;
+    if (gotPrompt || promptBuf.indexOf("ERROR") >= 0)
+      break;
     delay(5);
   }
 
@@ -983,7 +1117,8 @@ bool sim7000PublishMqtt(const String& topic, const String& payload) {
     while (SerialModem.available()) {
       pubResp += (char)SerialModem.read();
     }
-    if (pubResp.indexOf("OK") >= 0) return true;
+    if (pubResp.indexOf("OK") >= 0)
+      return true;
     if (pubResp.indexOf("ERROR") >= 0) {
       mqttConnected = false;
       return false;
@@ -1013,33 +1148,36 @@ void updateGnssAndSignal() {
 
   String raw = sendAT("AT+CGNSINF", 1000);
   int idx = raw.indexOf("+CGNSINF:");
-  if (idx < 0) return;
+  if (idx < 0)
+    return;
 
   int endIdx = raw.indexOf('\n', idx);
-  String line = (endIdx > idx) ? raw.substring(idx + 9, endIdx) : raw.substring(idx + 9);
+  String line =
+      (endIdx > idx) ? raw.substring(idx + 9, endIdx) : raw.substring(idx + 9);
   line.trim();
 
   String fixStatus = getCsvField(line, 1);
-  String latStr    = getCsvField(line, 3);
-  String lngStr    = getCsvField(line, 4);
-  String speedStr  = getCsvField(line, 6);
+  String latStr = getCsvField(line, 3);
+  String lngStr = getCsvField(line, 4);
+  String speedStr = getCsvField(line, 6);
   String courseStr = getCsvField(line, 7);
-  String satsView  = getCsvField(line, 14);
-  String satsUsed  = getCsvField(line, 15);
-  String cn0Max    = getCsvField(line, 18);
+  String satsView = getCsvField(line, 14);
+  String satsUsed = getCsvField(line, 15);
+  String cn0Max = getCsvField(line, 18);
 
   gnss.satellitesView = satsView.length() ? satsView.toInt() : 0;
   gnss.satellitesUsed = satsUsed.length() ? satsUsed.toInt() : 0;
-  gnss.cn0Max         = cn0Max.length() ? cn0Max.toInt() : 0;
+  gnss.cn0Max = cn0Max.length() ? cn0Max.toInt() : 0;
 
   if (fixStatus == "1" && latStr.length() > 0 && lngStr.length() > 0) {
-    gnss.hasFix     = true;
-    gnss.latitude   = latStr.toDouble();
-    gnss.longitude  = lngStr.toDouble();
-    gnss.speedKmh   = speedStr.length() ? speedStr.toFloat() : 0.0f;
+    gnss.hasFix = true;
+    gnss.latitude = latStr.toDouble();
+    gnss.longitude = lngStr.toDouble();
+    gnss.speedKmh = speedStr.length() ? speedStr.toFloat() : 0.0f;
     gnss.headingDeg = courseStr.length() ? courseStr.toFloat() : 0.0f;
 
-    // Keep board 100% awake whenever the motorcycle is in motion (speed >= 1.8 km/h)
+    // Keep board 100% awake whenever the motorcycle is in motion (speed >= 1.8
+    // km/h)
     if (gnss.speedKmh >= MOTION_SPEED_THRESHOLD_KMH) {
       lastMotionOrVibMs = millis();
       if (isPowerSaveSleep) {
@@ -1082,20 +1220,23 @@ void publishTelemetryPayload() {
   payload += "\"fw_version\":\"" + String(FIRMWARE_VERSION) + "\",";
   payload += "\"plate\":\"" + bikePlate + "\",";
   payload += "\"owner_phone\":\"" + alertPhoneLocal + "\",";
-  payload += "\"power_mode\":\"" + String(isPowerSaveSleep ? "SLEEP" : "ACTIVE") + "\",";
+  payload += "\"power_mode\":\"" +
+             String(isPowerSaveSleep ? "SLEEP" : "ACTIVE") + "\",";
   payload += "\"latitude\":" + String(lat, 6) + ",";
   payload += "\"longitude\":" + String(lng, 6) + ",";
   payload += "\"speed\":" + String(speed, 1) + ",";
   payload += "\"heading\":" + String(heading, 1) + ",";
   payload += "\"battery_voltage\":" + String(batteryVoltage, 2) + ",";
   payload += "\"ignition_status\":" + String(ignition ? "true" : "false") + ",";
-  payload += "\"is_immobilized\":" + String(isImmobilized ? "true" : "false") + ",";
+  payload +=
+      "\"is_immobilized\":" + String(isImmobilized ? "true" : "false") + ",";
   payload += "\"gsm_signal\":" + String(gnss.gsmCsq) + ",";
   payload += "\"satellites\":" + String(sats) + ",";
   payload += "\"gps_lock\":" + String(hasFix ? "true" : "false");
   payload += "}";
 
-  // Keep SIM7000G DTR LOW (awake) so Cellular MQTT & Serial Gateway stay 100% live and online
+  // Keep SIM7000G DTR LOW (awake) so Cellular MQTT & Serial Gateway stay 100%
+  // live and online
   digitalWrite(PIN_MODEM_DTR, LOW);
   bool sentCell = sim7000PublishMqtt(TOPIC_TELEMETRY, payload);
 
@@ -1138,7 +1279,8 @@ int readFilteredPiezoADC() {
 }
 
 /**
- * Calibrates resting ADC baseline (~475 counts across 1M-ohm bleed) & ambient noise floor
+ * Calibrates resting ADC baseline (~475 counts across 1M-ohm bleed) & ambient
+ * noise floor
  */
 void calibratePiezoSensor() {
   (void)analogRead(PIN_PIEZO_VIBRATION);
@@ -1153,21 +1295,24 @@ void calibratePiezoSensor() {
   int maxNoise = 0;
   for (int i = 0; i < samples; i++) {
     int d = abs(readFilteredPiezoADC() - (int)roundf(piezoBaseline));
-    if (d > maxNoise) maxNoise = d;
+    if (d > maxNoise)
+      maxNoise = d;
     delay(1);
   }
-  piezoNoisePeak = constrain(maxNoise, 5, 95);
+  piezoNoisePeak = constrain(maxNoise, 5, 78);
 
-  int dynamicThresh = piezoNoisePeak + 35;
-  piezoTamperThreshold = constrain(max(125, dynamicThresh), 125, 145);
+  int dynamicThresh = piezoNoisePeak + 20;
+  piezoTamperThreshold = constrain(max(95, dynamicThresh), 95, 112);
 
-  Serial.println("[+] Analog Piezo Sensor calibrated on GPIO 32 (Baseline: " +
-                 String(piezoBaseline, 1) + ", NoiseFloor: " + String(piezoNoisePeak) +
-                 ", TriggerThreshold: " + String(piezoTamperThreshold) + "/4095)");
+  Serial.println(
+      "[+] Analog Piezo Sensor calibrated on GPIO 32 (Baseline: " +
+      String(piezoBaseline, 1) + ", NoiseFloor: " + String(piezoNoisePeak) +
+      ", TriggerThreshold: " + String(piezoTamperThreshold) + "/4095)");
 }
 
 /**
- * High-speed AC-coupled peak detector for Analog Piezoelectric Ceramic Sensor (GPIO 32)
+ * High-speed AC-coupled peak detector for Analog Piezoelectric Ceramic Sensor
+ * (GPIO 32)
  */
 void checkPiezoVibrationSensor() {
   if (millis() - lastModemRfActivityMs < 140) {
@@ -1182,15 +1327,17 @@ void checkPiezoVibrationSensor() {
     windowPeakPiezoDelta = delta;
   }
 
-  // Continuous non-locking DC baseline tracker (prevents baseline freeze on 1M-ohm bias drift)
+  // Continuous non-locking DC baseline tracker (prevents baseline freeze on
+  // 1M-ohm bias drift)
   if (delta < (piezoTamperThreshold * 7 / 10)) {
     piezoBaseline = (0.992f * piezoBaseline) + (0.008f * (float)filteredRaw);
   } else {
     piezoBaseline = (0.9995f * piezoBaseline) + (0.0005f * (float)filteredRaw);
   }
 
-  // Sensitive Vibration Wake Detector: Even light frame/engine vibration keeps the bike awake
-  // or immediately wakes it from Stationary Smart Sleep Mode (< 2ms)!
+  // Sensitive Vibration Wake Detector: Even light frame/engine vibration keeps
+  // the bike awake or immediately wakes it from Stationary Smart Sleep Mode (<
+  // 2ms)!
   int vibWakeThreshold = max(25, piezoNoisePeak + 12);
   if (delta >= vibWakeThreshold) {
     lastMotionOrVibMs = millis();
@@ -1199,11 +1346,14 @@ void checkPiezoVibrationSensor() {
     }
   }
 
-  if (delta >= piezoTamperThreshold && (millis() - lastTamperAlertMs >= TAMPER_COOLDOWN_MS)) {
+  if (delta >= piezoTamperThreshold &&
+      (millis() - lastTamperAlertMs >= TAMPER_COOLDOWN_MS)) {
     lastTamperAlertMs = millis();
     float norm = (float)(delta - piezoTamperThreshold) / 300.0f;
-    if (norm < 0.0f) norm = 0.0f;
-    if (norm > 1.0f) norm = 1.0f;
+    if (norm < 0.0f)
+      norm = 0.0f;
+    if (norm > 1.0f)
+      norm = 1.0f;
     float equivGForce = 3.6f + (norm * 8.4f);
     triggerTamperAlert(equivGForce, delta, "PIEZO_GPIO32");
   }
@@ -1213,14 +1363,16 @@ void checkPiezoVibrationSensor() {
  * Checks for physical tamper / movement shocks using optional MPU6050
  */
 void checkTamperSensor() {
-  if (!mpuAvailable) return;
+  if (!mpuAvailable)
+    return;
 
   sensors_event_t a, g, temp;
   mpu.getEvent(&a, &g, &temp);
 
   float totalAcc = sqrt(a.acceleration.x * a.acceleration.x +
                         a.acceleration.y * a.acceleration.y +
-                        a.acceleration.z * a.acceleration.z) / 9.80665;
+                        a.acceleration.z * a.acceleration.z) /
+                   9.80665;
 
   float deltaG = abs(totalAcc - previousGForce);
   previousGForce = totalAcc;
@@ -1233,7 +1385,8 @@ void checkTamperSensor() {
     }
   }
 
-  if (deltaG > TAMPER_THRESHOLD_G && (millis() - lastTamperAlertMs >= TAMPER_COOLDOWN_MS)) {
+  if (deltaG > TAMPER_THRESHOLD_G &&
+      (millis() - lastTamperAlertMs >= TAMPER_COOLDOWN_MS)) {
     lastTamperAlertMs = millis();
     triggerTamperAlert(deltaG, 0, "MPU6050");
   }
@@ -1241,9 +1394,11 @@ void checkTamperSensor() {
 
 /**
  * Smart Motion & Vibration-Wake Battery Saver Engine:
- *   - Stays 100% awake when motorcycle is in motion (speed >= 1.8 km/h) or vibrating.
+ *   - Stays 100% awake when motorcycle is in motion (speed >= 1.8 km/h) or
+ * vibrating.
  *   - Enters low-power sleep after 3 minutes of zero motion & zero vibration.
- *   - Immediately wakes (< 2ms) the instant vibration (GPIO 32 / MPU6050), motion, or a command is sensed.
+ *   - Immediately wakes (< 2ms) the instant vibration (GPIO 32 / MPU6050),
+ * motion, or a command is sensed.
  */
 void manageSmartSleepMode() {
   // Always stay awake if moving, ringing alarm, on a voice call, or running OTA
@@ -1260,41 +1415,50 @@ void manageSmartSleepMode() {
     return;
   }
 
-  if (!isPowerSaveSleep && (millis() - lastMotionOrVibMs >= STATIONARY_SLEEP_TIMEOUT_MS)) {
+  if (!isPowerSaveSleep &&
+      (millis() - lastMotionOrVibMs >= STATIONARY_SLEEP_TIMEOUT_MS)) {
     enterSmartSleepMode();
   }
 }
 
 void enterSmartSleepMode() {
-  if (isPowerSaveSleep) return;
+  if (isPowerSaveSleep)
+    return;
   isPowerSaveSleep = true;
 
-  Serial.println("[SLEEP MODE] 🌙 Motorcycle stationary for 3 mins (0 vibration, 0 motion) -> Entering Smart Battery-Saver Mode (80MHz CPU, Live MQTT Online)...");
+  Serial.println("[SLEEP MODE] 🌙 Motorcycle stationary for 3 mins (0 "
+                 "vibration, 0 motion) -> Entering Smart Battery-Saver Mode "
+                 "(80MHz CPU, Live MQTT Online)...");
   sendAck("POWER_MODE", "SLEEP_STATIONARY_BATTERY_SAVER");
 
   if (modemReady) {
-    // Pause high-current GPS/GNSS engine & active antenna while parked still (~45mA saved)
+    // Pause high-current GPS/GNSS engine & active antenna while parked still
+    // (~45mA saved)
     sendAT("AT+CGNSPWR=0", 1000);
     sendAT("AT+SGPIO=0,4,1,0", 800);
     gnssEnabled = false;
 
-    // Keep SIM7000G DTR LOW (awake) so Cellular MQTT (+SMSUB Engine Cut) & Online Heartbeat stay 100% instant!
+    // Keep SIM7000G DTR LOW (awake) so Cellular MQTT (+SMSUB Engine Cut) &
+    // Online Heartbeat stay 100% instant!
     digitalWrite(PIN_MODEM_DTR, LOW);
   }
 
-  // Scale ESP32 CPU down to 80 MHz while keeping Piezo Vibration ADC (GPIO 32) & 12V Sense (GPIO 34) active!
+  // Scale ESP32 CPU down to 80 MHz while keeping Piezo Vibration ADC (GPIO 32)
+  // & 12V Sense (GPIO 34) active!
   setCpuFrequencyMhz(80);
 }
 
-void exitSmartSleepMode(const char* wakeReason) {
+void exitSmartSleepMode(const char *wakeReason) {
   lastMotionOrVibMs = millis();
-  if (!isPowerSaveSleep) return;
+  if (!isPowerSaveSleep)
+    return;
   isPowerSaveSleep = false;
 
   // Restore full 240 MHz ESP32 CPU speed immediately (< 1ms)
   setCpuFrequencyMhz(240);
 
-  Serial.println("[WAKE UP] ⚡ Waking from Smart Sleep — Reason: " + String(wakeReason));
+  Serial.println("[WAKE UP] ⚡ Waking from Smart Sleep — Reason: " +
+                 String(wakeReason));
 
   if (modemReady) {
     // Pull DTR LOW to wake SIM7000G UART immediately
@@ -1302,7 +1466,8 @@ void exitSmartSleepMode(const char* wakeReason) {
     delay(40);
     sendAT("AT+CSCLK=0", 800);
 
-    // Re-enable Active GPS Antenna & Multi-Constellation GNSS Engine for 3s live tracking
+    // Re-enable Active GPS Antenna & Multi-Constellation GNSS Engine for 3s
+    // live tracking
     sendAT("AT+SGPIO=0,4,1,1", 800);
     sendAT("AT+CGPIO=0,48,1,1", 800);
     if (sendAT("AT+CGNSPWR=1", 1200).indexOf("OK") >= 0) {
@@ -1316,13 +1481,15 @@ void exitSmartSleepMode(const char* wakeReason) {
 
 /**
  * High-speed 12V Motorcycle Battery Removal / Wire-Cut Monitor (GPIO 34):
- *   - Samples the 100k/22k divider every 250ms (even while in Smart Sleep Mode).
+ *   - Samples the 100k/22k divider every 250ms (even while in Smart Sleep
+ * Mode).
  *   - Once 12V battery is present (>= 8.5V), any removal or cable cut (< 5.0V)
- *     immediately wakes the board from Smart Sleep and triggers the full Tamper Alert
- *     while the LILYGO continues running on its onboard 18650 backup battery!
+ *     immediately wakes the board from Smart Sleep and triggers the full Tamper
+ * Alert while the LILYGO continues running on its onboard 18650 backup battery!
  */
 void checkMain12vBatteryCut() {
-  if (millis() - lastBatteryCheckMs < 250) return;
+  if (millis() - lastBatteryCheckMs < 250)
+    return;
   lastBatteryCheckMs = millis();
 
   int rawADC = analogRead(PIN_BATTERY_ADC);
@@ -1334,12 +1501,17 @@ void checkMain12vBatteryCut() {
   if (mainBattV >= 8.5f) {
     if (!main12vArmed) {
       main12vArmed = true;
-      Serial.println("[12V SENSE] 🔋 Main 12V Motorcycle Battery detected (" + String(mainBattV, 2) + "V) -> Wire-Cut/Removal protection ARMED.");
+      Serial.println("[12V SENSE] 🔋 Main 12V Motorcycle Battery detected (" +
+                     String(mainBattV, 2) +
+                     "V) -> Wire-Cut/Removal protection ARMED.");
     }
     if (mainPowerCutAlerted && mainBattV >= 9.2f) {
       mainPowerCutAlerted = false;
-      if (isPowerSaveSleep) exitSmartSleepMode("12V_BATTERY_RECONNECTED");
-      Serial.println("[12V SENSE] ✅ Main 12V Motorcycle Battery reconnected (" + String(mainBattV, 2) + "V).");
+      if (isPowerSaveSleep)
+        exitSmartSleepMode("12V_BATTERY_RECONNECTED");
+      Serial.println(
+          "[12V SENSE] ✅ Main 12V Motorcycle Battery reconnected (" +
+          String(mainBattV, 2) + "V).");
     }
   } else if (main12vArmed && mainBattV < 5.0f && !mainPowerCutAlerted) {
     mainPowerCutAlerted = true;
@@ -1347,20 +1519,27 @@ void checkMain12vBatteryCut() {
     if (isPowerSaveSleep) {
       exitSmartSleepMode("12V_BATTERY_REMOVED");
     }
-    Serial.println("[!] 🚨 12V MOTORCYCLE BATTERY REMOVED / WIRE CUT (GPIO 34 dropped to " + String(mainBattV, 2) + "V)! Running on 18650 backup cell...");
+    Serial.println("[!] 🚨 12V MOTORCYCLE BATTERY REMOVED / WIRE CUT (GPIO 34 "
+                   "dropped to " +
+                   String(mainBattV, 2) +
+                   "V)! Running on 18650 backup cell...");
     triggerTamperAlert(5.0f, 500, "12V_BATTERY_REMOVED");
     placeTamperVoiceCall("12V_BATTERY_REMOVED");
   }
 }
 
 /**
- * Triggers 100% Offline Local Siren/Strobe + Direct MTN SIM Tamper SMS to +256748802162
+ * Triggers 100% Offline Local Siren/Strobe + Direct MTN SIM Tamper SMS to
+ * +256748802162
  */
-void triggerTamperAlert(float gForce, int piezoAdcDelta, const char* sourceName) {
+void triggerTamperAlert(float gForce, int piezoAdcDelta,
+                        const char *sourceName) {
   Serial.println("[!] TAMPER DETECTED (" + String(sourceName) + "): Shock " +
-                 String(gForce, 2) + "G | Piezo ADC Delta: " + String(piezoAdcDelta) + "/4095!");
+                 String(gForce, 2) +
+                 "G | Piezo ADC Delta: " + String(piezoAdcDelta) + "/4095!");
 
-  // 1. Activate Offline Local Buzzer/Siren (GPIO 14) + Rapid Blue LED Warning Strobe
+  // 1. Activate Offline Local Buzzer/Siren (GPIO 14) + Rapid Blue LED Warning
+  // Strobe
   triggerLocalAlarm();
 
   bool isBatCut = String(sourceName).indexOf("12V_BATTERY") >= 0;
@@ -1383,7 +1562,8 @@ void triggerTamperAlert(float gForce, int piezoAdcDelta, const char* sourceName)
   // 2. Emit over Serial immediately (<2ms)
   Serial.println("[MQTT TAMPER -> " + TOPIC_TAMPER + "]: " + tamperPayload);
 
-  // 3. Send Instant 100% Offline Direct Tamper SMS FIRST (before Class-B GPRS MQTT TBF burst!)
+  // 3. Send Instant 100% Offline Direct Tamper SMS FIRST (before Class-B GPRS
+  // MQTT TBF burst!)
   sendTamperSmsAlert(gForce, piezoAdcDelta, sourceName);
 
   // 4. Then publish over MTN Uganda Cellular MQTT for live map & server sync
@@ -1396,7 +1576,7 @@ void triggerTamperAlert(float gForce, int piezoAdcDelta, const char* sourceName)
 /**
  * Handles Incoming Command from Cellular MQTT (+SMSUB) or USB Serial Gateway
  */
-void onMqttCommandReceived(char* topic, byte* payload, unsigned int length) {
+void onMqttCommandReceived(char *topic, byte *payload, unsigned int length) {
   String message = "";
   for (unsigned int i = 0; i < length; i++) {
     message += (char)payload[i];
@@ -1407,21 +1587,24 @@ void onMqttCommandReceived(char* topic, byte* payload, unsigned int length) {
   if (message.indexOf("OTA_UPDATE") >= 0) {
     String targetBoard = extractJsonField(message, "board");
     if (targetBoard.length() > 0 && targetBoard != String(BOARD_TYPE)) {
-      Serial.println("[OTA] Ignoring firmware broadcast for board='" + targetBoard + "' (this MCU is '" + String(BOARD_TYPE) + "').");
+      Serial.println("[OTA] Ignoring firmware broadcast for board='" +
+                     targetBoard + "' (this MCU is '" + String(BOARD_TYPE) +
+                     "').");
       return;
     }
     String url = extractJsonField(message, "url");
     if (url.length() > 0) {
-      pendingOtaUrl       = url;
-      pendingOtaVersion   = extractJsonField(message, "version");
-      pendingOtaMd5       = extractJsonField(message, "md5");
-      pendingOtaForce     = (message.indexOf("\"force\":true") >= 0);
+      pendingOtaUrl = url;
+      pendingOtaVersion = extractJsonField(message, "version");
+      pendingOtaMd5 = extractJsonField(message, "md5");
+      pendingOtaForce = (message.indexOf("\"force\":true") >= 0);
       pendingOtaExecution = true;
     }
     return;
   }
 
-  // Automatic Customer Sign-Up / Profile Sync ("cmd":"OWNER_SYNC") -> Saved Permanently in NVS!
+  // Automatic Customer Sign-Up / Profile Sync ("cmd":"OWNER_SYNC") -> Saved
+  // Permanently in NVS!
   if (message.indexOf("OWNER_SYNC") >= 0) {
     String syncPlate = extractJsonField(message, "plate");
     String syncPhone = extractJsonField(message, "owner_phone");
@@ -1439,14 +1622,16 @@ void onMqttCommandReceived(char* topic, byte* payload, unsigned int length) {
       ownerEmail = syncEmail;
       nvs.putString("email", ownerEmail);
     }
-    Serial.println("[NVS OWNER_SYNC] ✅ Saved Customer Profile -> Plate: " + bikePlate +
-                   " | Phone: " + alertPhoneIntl + " | Email: " + ownerEmail);
+    Serial.println(
+        "[NVS OWNER_SYNC] ✅ Saved Customer Profile -> Plate: " + bikePlate +
+        " | Phone: " + alertPhoneIntl + " | Email: " + ownerEmail);
     printIdentityCard();
     sendAck("OWNER_SYNC", "SAVED_NVS_" + bikePlate);
     return;
   }
 
-  // Factory / USB / Remote NVS Provisioning Commands (SET_IMEI, CLEAR_IMEI, SET_PHONE, SET_PLATE, SET_EMAIL)
+  // Factory / USB / Remote NVS Provisioning Commands (SET_IMEI, CLEAR_IMEI,
+  // SET_PHONE, SET_PLATE, SET_EMAIL)
   if (message.startsWith("SET_IMEI:")) {
     String newImei = message.substring(9);
     newImei.trim();
@@ -1466,7 +1651,8 @@ void onMqttCommandReceived(char* topic, byte* payload, unsigned int length) {
     imeiCustomLocked = false;
     nvs.putBool("imei_lock", false);
     nvs.remove("imei");
-    deviceImei = (hardwareImei.length() >= 14) ? hardwareImei : chipFallbackImei;
+    deviceImei =
+        (hardwareImei.length() >= 14) ? hardwareImei : chipFallbackImei;
     refreshMqttTopics();
     mqttConnected = false;
     printIdentityCard();
@@ -1504,19 +1690,24 @@ void onMqttCommandReceived(char* topic, byte* payload, unsigned int length) {
     isImmobilized = true;
     digitalWrite(PIN_RELAY_IMMOBILIZER, HIGH);
     digitalWrite(PIN_BLUE_LED, HIGH);
-    Serial.println("[ACTION] ⛔ ENGINE IMMOBILIZED! Relay activated | Blue LED: OFF.");
+    Serial.println(
+        "[ACTION] ⛔ ENGINE IMMOBILIZED! Relay activated | Blue LED: OFF.");
     sendAck("ENGINE_CUT", "EXECUTED");
+    publishTelemetryPayload();
   } else if (message.indexOf("ENGINE_RESTORE") >= 0) {
     isImmobilized = false;
     digitalWrite(PIN_RELAY_IMMOBILIZER, LOW);
     digitalWrite(PIN_BLUE_LED, LOW);
-    Serial.println("[ACTION] ✅ ENGINE RESTORED! Relay deactivated | Blue LED: ON (Running).");
+    Serial.println("[ACTION] ✅ ENGINE RESTORED! Relay deactivated | Blue LED: "
+                   "ON (Running).");
     sendAck("ENGINE_RESTORE", "EXECUTED");
+    publishTelemetryPayload();
   }
 }
 
 /**
- * Sends Acknowledgment back to Cloud Server (Cellular MQTT + USB Serial Gateway)
+ * Sends Acknowledgment back to Cloud Server (Cellular MQTT + USB Serial
+ * Gateway)
  */
 void sendAck(String action, String status) {
   String ackPayload = "{";
@@ -1534,38 +1725,50 @@ void sendAck(String action, String status) {
   Serial.println("[MQTT ACK -> " + TOPIC_ACK + "]: " + ackPayload);
 }
 
-String extractJsonField(const String& json, const char* key) {
+String extractJsonField(const String &json, const char *key) {
   String pat = "\"" + String(key) + "\"";
   int kIdx = json.indexOf(pat);
-  if (kIdx < 0) return "";
+  if (kIdx < 0)
+    return "";
   int colon = json.indexOf(':', kIdx + pat.length());
-  if (colon < 0) return "";
+  if (colon < 0)
+    return "";
   int q1 = json.indexOf('"', colon + 1);
-  if (q1 < 0) return "";
+  if (q1 < 0)
+    return "";
   int q2 = json.indexOf('"', q1 + 1);
-  if (q2 < 0) return "";
+  if (q2 < 0)
+    return "";
   return json.substring(q1 + 1, q2);
 }
 
 /**
  * Dual-Path Internet OTA Updater for LILYGO T-SIM7000G:
  *   1. Fast Wi-Fi HTTP Stream (if connected to Hotspot / Workshop Wi-Fi)
- *   2. Nationwide Cellular SIM7000G HTTP Client (AT+SHCONF / AT+SHREQ / AT+SHREAD)
+ *   2. Nationwide Cellular SIM7000G HTTP Client (AT+SHCONF / AT+SHREQ /
+ * AT+SHREAD)
  */
-void executeLilygoInternetOta(const String& url, const String& targetVer, const String& expectedMd5) {
-  Serial.println("==================================================================");
-  Serial.println("[OTA] 🚀 LILYGO T-SIM7000G INTERNET FIRMWARE UPDATE TRIGGERED!");
-  Serial.println("[OTA] Version : v" + targetVer + " (Current: v" + String(FIRMWARE_VERSION) + ")");
+void executeLilygoInternetOta(const String &url, const String &targetVer,
+                              const String &expectedMd5) {
+  Serial.println(
+      "==================================================================");
+  Serial.println(
+      "[OTA] 🚀 LILYGO T-SIM7000G INTERNET FIRMWARE UPDATE TRIGGERED!");
+  Serial.println("[OTA] Version : v" + targetVer + " (Current: v" +
+                 String(FIRMWARE_VERSION) + ")");
   Serial.println("[OTA] URL     : " + url);
-  Serial.println("==================================================================");
+  Serial.println(
+      "==================================================================");
 
   if (gnss.hasFix && gnss.speedKmh >= 2.0f) {
-    Serial.println("[OTA SAFETY] ⛔ Motorcycle moving (" + String(gnss.speedKmh, 1) + " km/h)! Deferring OTA.");
+    Serial.println("[OTA SAFETY] ⛔ Motorcycle moving (" +
+                   String(gnss.speedKmh, 1) + " km/h)! Deferring OTA.");
     sendAck("OTA_DEFERRED_MOVING", "SPEED_" + String(gnss.speedKmh, 1));
     return;
   }
 
-  if (!pendingOtaForce && targetVer.length() > 0 && targetVer == String(FIRMWARE_VERSION)) {
+  if (!pendingOtaForce && targetVer.length() > 0 &&
+      targetVer == String(FIRMWARE_VERSION)) {
     sendAck("OTA_SKIPPED", "ALREADY_V" + String(FIRMWARE_VERSION));
     return;
   }
@@ -1578,28 +1781,32 @@ void executeLilygoInternetOta(const String& url, const String& targetVer, const 
     ok = runLilygoWifiHttpOta(url, expectedMd5);
   }
   if (!ok && modemReady) {
-    Serial.println("[OTA] Streaming .bin via SIM7000G Cellular HTTP (AT+SHREQ / AT+SHREAD)...");
+    Serial.println("[OTA] Streaming .bin via SIM7000G Cellular HTTP (AT+SHREQ "
+                   "/ AT+SHREAD)...");
     ok = runSim7000CellularHttpOta(url, expectedMd5);
   }
 
   if (ok) {
-    Serial.println("[OTA] ✅ LILYGO FLASH COMPLETE! Rebooting into v" + targetVer + "...");
+    Serial.println("[OTA] ✅ LILYGO FLASH COMPLETE! Rebooting into v" +
+                   targetVer + "...");
     sendAck("OTA_SUCCESS", "INSTALLED_V" + targetVer);
     delay(800);
     ESP.restart();
   } else {
-    Serial.println("[OTA] ❌ OTA Failed — preserving v" + String(FIRMWARE_VERSION) + " safely.");
+    Serial.println("[OTA] ❌ OTA Failed — preserving v" +
+                   String(FIRMWARE_VERSION) + " safely.");
     sendAck("OTA_FAILED", "ROLLED_BACK_V" + String(FIRMWARE_VERSION));
   }
 }
 
-bool runLilygoWifiHttpOta(const String& url, const String& expectedMd5) {
+bool runLilygoWifiHttpOta(const String &url, const String &expectedMd5) {
   HTTPClient http;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setTimeout(25000);
-  if (!http.begin(url)) return false;
+  if (!http.begin(url))
+    return false;
 
-  const char* hdrs[] = { "x-MD5" };
+  const char *hdrs[] = {"x-MD5"};
   http.collectHeaders(hdrs, 1);
   int code = http.GET();
   if (code != HTTP_CODE_OK) {
@@ -1615,7 +1822,8 @@ bool runLilygoWifiHttpOta(const String& url, const String& expectedMd5) {
     http.end();
     return false;
   }
-  if (md5.length() == 32) Update.setMD5(md5.c_str());
+  if (md5.length() == 32)
+    Update.setMD5(md5.c_str());
 
   size_t written = Update.writeStream(*http.getStreamPtr());
   http.end();
@@ -1626,15 +1834,18 @@ bool runLilygoWifiHttpOta(const String& url, const String& expectedMd5) {
   return Update.end(true) && Update.isFinished();
 }
 
-bool runSim7000CellularHttpOta(const String& url, const String& expectedMd5) {
-  // Parse origin ("http://host:port") and path ("/api/ota/download/lilygo_tsim7000g")
+bool runSim7000CellularHttpOta(const String &url, const String &expectedMd5) {
+  // Parse origin ("http://host:port") and path
+  // ("/api/ota/download/lilygo_tsim7000g")
   int schemeEnd = url.indexOf("://");
-  if (schemeEnd < 0) return false;
+  if (schemeEnd < 0)
+    return false;
   int pathStart = url.indexOf('/', schemeEnd + 3);
   String origin = (pathStart > 0) ? url.substring(0, pathStart) : url;
   String reqPath = (pathStart > 0) ? url.substring(pathStart) : "/";
 
-  // Pause MQTT client briefly so SIM7000G SHCONN HTTP engine gets dedicated socket
+  // Pause MQTT client briefly so SIM7000G SHCONN HTTP engine gets dedicated
+  // socket
   sendAT("AT+SMDISC", 1000);
   mqttConnected = false;
 
@@ -1648,7 +1859,8 @@ bool runSim7000CellularHttpOta(const String& url, const String& expectedMd5) {
     return false;
   }
 
-  // Stream firmware in 2048-byte HTTP Range requests so SIM7000G RAM never overflows!
+  // Stream firmware in 2048-byte HTTP Range requests so SIM7000G RAM never
+  // overflows!
   const int CHUNK = 2048;
   uint8_t buf[CHUNK];
   int offset = 0;
@@ -1658,22 +1870,29 @@ bool runSim7000CellularHttpOta(const String& url, const String& expectedMd5) {
   while (totalBytes < 0 || offset < totalBytes) {
     int endByte = offset + CHUNK - 1;
     sendAT("AT+SHCHEAD", 500);
-    sendAT("AT+SHAHEAD=\"Range\",\"bytes=" + String(offset) + "-" + String(endByte) + "\"", 600);
+    sendAT("AT+SHAHEAD=\"Range\",\"bytes=" + String(offset) + "-" +
+               String(endByte) + "\"",
+           600);
 
-    while (SerialModem.available()) SerialModem.read();
+    while (SerialModem.available())
+      SerialModem.read();
     SerialModem.println("AT+SHREQ=\"" + reqPath + "\",1");
 
     String shResp = "";
     unsigned long t0 = millis();
     while (millis() - t0 < 20000UL) {
-      while (SerialModem.available()) shResp += (char)SerialModem.read();
-      if (shResp.indexOf("+SHREQ:") >= 0 && shResp.indexOf('\n', shResp.indexOf("+SHREQ:")) >= 0) break;
+      while (SerialModem.available())
+        shResp += (char)SerialModem.read();
+      if (shResp.indexOf("+SHREQ:") >= 0 &&
+          shResp.indexOf('\n', shResp.indexOf("+SHREQ:")) >= 0)
+        break;
       delay(15);
     }
 
     int srIdx = shResp.indexOf("+SHREQ:");
     if (srIdx < 0) {
-      if (updateStarted) Update.abort();
+      if (updateStarted)
+        Update.abort();
       sendAT("AT+SHDISC", 800);
       return false;
     }
@@ -1684,22 +1903,26 @@ bool runSim7000CellularHttpOta(const String& url, const String& expectedMd5) {
     int chunkLen = getCsvField(srLine, 2).toInt();
 
     if ((status != 206 && status != 200) || chunkLen <= 0) {
-      if (updateStarted) Update.abort();
+      if (updateStarted)
+        Update.abort();
       sendAT("AT+SHDISC", 800);
       return false;
     }
 
     if (!updateStarted) {
-      // If server returned 200 full or 206 partial, initialize Update with UNKNOWN_SIZE if total unknown
+      // If server returned 200 full or 206 partial, initialize Update with
+      // UNKNOWN_SIZE if total unknown
       if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
         sendAT("AT+SHDISC", 800);
         return false;
       }
-      if (expectedMd5.length() == 32) Update.setMD5(expectedMd5.c_str());
+      if (expectedMd5.length() == 32)
+        Update.setMD5(expectedMd5.c_str());
       updateStarted = true;
     }
 
-    while (SerialModem.available()) SerialModem.read();
+    while (SerialModem.available())
+      SerialModem.read();
     SerialModem.println("AT+SHREAD=0," + String(chunkLen));
 
     String hdr = "";
@@ -1725,7 +1948,8 @@ bool runSim7000CellularHttpOta(const String& url, const String& expectedMd5) {
     int got = 0;
     t0 = millis();
     while (got < chunkLen && (millis() - t0 < 8000UL)) {
-      if (SerialModem.available()) buf[got++] = (uint8_t)SerialModem.read();
+      if (SerialModem.available())
+        buf[got++] = (uint8_t)SerialModem.read();
     }
     if (got != chunkLen || Update.write(buf, got) != (size_t)got) {
       Update.abort();
@@ -1761,12 +1985,12 @@ void loadIdentityFromNvs() {
 
   imeiCustomLocked = nvs.getBool("imei_lock", false);
   String savedCustom = nvs.getString("imei", "");
-  String cachedAuto  = nvs.getString("auto_imei", "");
+  String cachedAuto = nvs.getString("auto_imei", "");
 
-  bikePlate       = nvs.getString("plate", DEFAULT_FALLBACK_PLATE);
+  bikePlate = nvs.getString("plate", DEFAULT_FALLBACK_PLATE);
   alertPhoneLocal = nvs.getString("phone_loc", DEFAULT_PHONE_LOCAL);
-  alertPhoneIntl  = nvs.getString("phone_intl", DEFAULT_PHONE_INTL);
-  ownerEmail      = nvs.getString("email", "");
+  alertPhoneIntl = nvs.getString("phone_intl", DEFAULT_PHONE_INTL);
+  ownerEmail = nvs.getString("email", "");
 
   hardwareImei = (cachedAuto.length() >= 14) ? cachedAuto : chipFallbackImei;
 
@@ -1781,14 +2005,14 @@ void loadIdentityFromNvs() {
 }
 
 void refreshMqttTopics() {
-  TOPIC_TELEMETRY  = "boda/" + deviceImei + "/telemetry";
-  TOPIC_COMMAND    = "boda/" + deviceImei + "/command";
+  TOPIC_TELEMETRY = "boda/" + deviceImei + "/telemetry";
+  TOPIC_COMMAND = "boda/" + deviceImei + "/command";
   TOPIC_COMMAND_HW = "boda/" + hardwareImei + "/command";
-  TOPIC_ACK        = "boda/" + deviceImei + "/ack";
-  TOPIC_TAMPER     = "boda/" + deviceImei + "/tamper";
+  TOPIC_ACK = "boda/" + deviceImei + "/ack";
+  TOPIC_TAMPER = "boda/" + deviceImei + "/tamper";
 }
 
-void normalizeAndSavePhoneNvs(const String& rawPhone) {
+void normalizeAndSavePhoneNvs(const String &rawPhone) {
   String digits = "";
   for (unsigned int i = 0; i < rawPhone.length(); i++) {
     char c = rawPhone.charAt(i);
@@ -1797,40 +2021,45 @@ void normalizeAndSavePhoneNvs(const String& rawPhone) {
     }
   }
   if (digits.startsWith("+256") && digits.length() >= 12) {
-    alertPhoneIntl  = digits;
+    alertPhoneIntl = digits;
     alertPhoneLocal = "0" + digits.substring(4);
   } else if (digits.startsWith("256") && digits.length() >= 11) {
-    alertPhoneIntl  = "+" + digits;
+    alertPhoneIntl = "+" + digits;
     alertPhoneLocal = "0" + digits.substring(3);
   } else if (digits.startsWith("0") && digits.length() >= 10) {
     alertPhoneLocal = digits;
-    alertPhoneIntl  = "+256" + digits.substring(1);
+    alertPhoneIntl = "+256" + digits.substring(1);
   } else if (digits.length() >= 8) {
     alertPhoneLocal = digits;
-    alertPhoneIntl  = digits.startsWith("+") ? digits : ("+" + digits);
+    alertPhoneIntl = digits.startsWith("+") ? digits : ("+" + digits);
   }
   nvs.putString("phone_loc", alertPhoneLocal);
   nvs.putString("phone_intl", alertPhoneIntl);
 }
 
-bool isAuthorizedOwnerSender(const String& sender) {
-  if (sender.length() == 0) return true;
+bool isAuthorizedOwnerSender(const String &sender) {
+  if (sender.length() == 0)
+    return true;
   String tail = alertPhoneLocal.length() >= 8
-    ? alertPhoneLocal.substring(alertPhoneLocal.length() - 8)
-    : alertPhoneLocal;
+                    ? alertPhoneLocal.substring(alertPhoneLocal.length() - 8)
+                    : alertPhoneLocal;
   return tail.length() > 0 && sender.indexOf(tail) >= 0;
 }
 
 void printIdentityCard() {
-  String modeStr = imeiCustomLocked
-    ? "CUSTOM NVS LOCKED"
-    : ((hardwareImei != chipFallbackImei) ? "AUTO SIM7000G AT+GSN" : "AUTO ESP32 SILICON MAC");
+  String modeStr = imeiCustomLocked ? "CUSTOM NVS LOCKED"
+                                    : ((hardwareImei != chipFallbackImei)
+                                           ? "AUTO SIM7000G AT+GSN"
+                                           : "AUTO ESP32 SILICON MAC");
   Serial.println("┌──────── BODA 360 PERMANENT BOARD IDENTITY (NVS) ────────┐");
   Serial.println("│ Active Device IMEI : " + deviceImei + " (" + modeStr + ")");
   Serial.println("│ Modem AT+GSN IMEI  : " + hardwareImei);
   Serial.println("│ ESP32 Chip Fallback: " + chipFallbackImei);
   Serial.println("│ Bound Bike Plate   : " + bikePlate);
-  Serial.println("│ Owner Voice/SMS    : " + alertPhoneLocal + " (" + alertPhoneIntl + ")");
-  Serial.println("│ Owner Account Email: " + (ownerEmail.length() ? ownerEmail : String("(awaiting customer sign-up)")));
+  Serial.println("│ Owner Voice/SMS    : " + alertPhoneLocal + " (" +
+                 alertPhoneIntl + ")");
+  Serial.println("│ Owner Account Email: " +
+                 (ownerEmail.length() ? ownerEmail
+                                      : String("(awaiting customer sign-up)")));
   Serial.println("└─────────────────────────────────────────────────────────┘");
 }

@@ -30,6 +30,8 @@ function setBroadcastCallback(cb) {
   broadcastCallback = cb;
 }
 
+let hasLoggedWaitingForCom = false;
+
 function startGateway(broadcast) {
   if (broadcast) broadcastCallback = broadcast;
 
@@ -40,7 +42,10 @@ function startGateway(broadcast) {
     return;
   }
 
-  console.log(`🔌 [Serial Gateway] Initializing hardware bridge on ${portName} @ ${baudRate} baud...`);
+  if (!hasLoggedWaitingForCom) {
+    console.log(`🔌 [Serial Gateway] Listening for USB hardware bridge on ${portName} @ ${baudRate} baud (Cellular MQTT active)...`);
+    hasLoggedWaitingForCom = true;
+  }
 
   const scriptPath = path.join(getScriptsDir(), 'serial_bridge.ps1');
 
@@ -81,19 +86,18 @@ function startGateway(broadcast) {
     childProcess.on('close', (code) => {
       const wasConnected = isConnected;
       isConnected = false;
-      deviceStatusService.handleUsbDisconnected('865421045981201');
       if (wasConnected) {
-        console.log(`🔌 [Serial Gateway] ESP32 USB disconnected (code ${code}). Retrying ${portName} in 3s...`);
+        deviceStatusService.handleUsbDisconnected(lastSerialImei || '869951038535641');
+        console.log(`🔌 [Serial Gateway] ESP32 USB disconnected (code ${code}). Retrying ${portName} in 5s...`);
       }
       if (process.env.ENABLE_SIMULATOR === 'true') {
         simulatorService.startSimulator(broadcastCallback);
       }
-      setTimeout(() => startGateway(broadcastCallback), 3000);
+      setTimeout(() => startGateway(broadcastCallback), 5000);
     });
   } catch (err) {
     console.error('[-] Failed to spawn serial gateway:', err);
-    deviceStatusService.handleUsbDisconnected('865421045981201');
-    setTimeout(() => startGateway(broadcastCallback), 4000);
+    setTimeout(() => startGateway(broadcastCallback), 5000);
   }
 }
 

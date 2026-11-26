@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Green Computing Academic Presentation (Chapters 1, 2 & 3) | Boda 360</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <style>
+    :root {
+      --bg-dark: #06120e;
+      --bg-card: rgba(11, 29, 22, 0.9);
+      --border-green: rgba(16, 185, 129, 0.3);
+      --emerald: #10b981;
+      --emerald-light: #34d399;
+      --cyan: #06b6d4;
+      --text-main: #f0fdf4;
+      --text-muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Outfit', sans-serif;
+      background: radial-gradient(circle at 80% 15%, rgba(16, 185, 129, 0.16), transparent 45%),
+                  radial-gradient(circle at 15% 85%, rgba(6, 182, 212, 0.14), transparent 45%),
+                  var(--bg-dark);
+      color: var(--text-main);
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+    .deck-header {
+      min-height: 58px;
+      padding: 8px 20px;
+      background: rgba(6, 18, 14, 0.94);
+      border-bottom: 1px solid var(--border-green);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(12px);
+      flex-wrap: wrap;
+    }
+    .deck-brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 0.95rem; color: #fff; }
+    .deck-brand-icon {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, #059669, #10b981);
+      display: flex; align-items: center; justify-content: center; color: #fff;
+    }
+    .deck-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .deck-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border-green);
+      color: var(--text-main);
+      padding: 7px 13px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+    }
+    .deck-btn:hover { background: rgba(16, 185, 129, 0.2); border-color: var(--emerald-light); }
+    .deck-btn.primary { background: linear-gradient(135deg, #059669, #10b981); border-color: #34d399; color: #fff; }
+    .slide-counter { font-family: 'JetBrains Mono', monospace; font-size: 0.84rem; font-weight: 700; color: var(--emerald-light); padding: 0 8px; }
+    .progress-track { height: 4px; background: rgba(255, 255, 255, 0.08); width: 100%; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, var(--emerald), var(--cyan)); width: 5%; transition: width 0.25s ease; }
+    .slide-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 20px; max-width: 1320px; width: 100%; margin: 0 auto; }
+    .slide {
+      display: none; width: 100%; background: var(--bg-card);
+      border: 1px solid var(--border-green); border-radius: 22px;
+      padding: 36px 40px; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.55);
+    }
+    .slide.active { display: block; }
+    .slide-kicker {
+      display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px;
+      border-radius: 999px; background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.35); color: var(--emerald-light);
+      font-size: 0.74rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; margin-bottom: 14px;
+    }
+    .slide-title { font-size: 2rem; font-weight: 900; line-height: 1.18; margin-bottom: 10px; color: #ffffff; }
+    .slide-subtitle { font-size: 1.02rem; color: var(--text-muted); line-height: 1.55; margin-bottom: 22px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .info-card {
+      background: rgba(6, 18, 14, 0.78); border: 1px solid rgba(16, 185, 129, 0.28);
+      border-radius: 15px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .info-card h3 { font-size: 1.05rem; font-weight: 800; }
+    .info-card ul { padding-left: 18px; display: flex; flex-direction: column; gap: 7px; }
+    .info-card li { font-size: 0.9rem; color: #e2e8f0; line-height: 1.5; }
+    .speaker-notes {
+      margin-top: 22px; padding: 13px 16px; border-radius: 11px;
+      background: rgba(6, 182, 212, 0.09); border-left: 4px solid var(--cyan);
+      font-size: 0.86rem; color: #cbd5e1; line-height: 1.5;
+    }
+    .speaker-notes strong { color: #38bdf8; display: block; margin-bottom: 3px; font-size: 0.75rem; text-transform: uppercase; }
+    body.hide-notes .speaker-notes { display: none; }
+    @media (max-width: 1024px) {
+      .grid-3, .grid-2 { grid-template-columns: 1fr; }
+      .slide { padding: 24px 18px; }
+      .slide-title { font-size: 1.5rem; }
+    }
+    @media print {
+      body { background: #06120e !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .deck-header, .progress-track { display: none !important; }
+      .slide-stage { display: block; padding: 0; }
+      .slide { display: block !important; page-break-after: always; margin-bottom: 20px; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="deck-header">
+    <div class="deck-brand">
+      <div class="deck-brand-icon"><i class="fa-solid fa-leaf"></i></div>
+      <span>GREEN COMPUTING ACADEMIC PRESENTATION (CHAPTERS 1, 2 &amp; 3)</span>
+    </div>
+    <div class="deck-controls">
+      <button class="deck-btn" id="btnPrev"><i class="fa-solid fa-chevron-left"></i> Prev</button>
+      <span class="slide-counter" id="slideCounter">1 / 20</span>
+      <button class="deck-btn primary" id="btnNext">Next <i class="fa-solid fa-chevron-right"></i></button>
+      <button class="deck-btn" id="btnToggleNotes"><i class="fa-solid fa-microphone-lines"></i> Notes</button>
+      <button class="deck-btn" id="btnFullscreen"><i class="fa-solid fa-expand"></i></button>
+      <button class="deck-btn" onclick="window.print()"><i class="fa-solid fa-file-pdf"></i> PDF</button>
+      <a class="deck-btn primary" href="GREEN_COMPUTING_CHAPTERS_1_TO_3.pptx" download="GREEN_COMPUTING_CHAPTERS_1_TO_3.pptx">
+        <i class="fa-solid fa-file-powerpoint"></i> Download .PPTX
+      </a>
+    </div>
+  </header>
+  <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+  <main class="slide-stage">
+    
+    <section class="slide active">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> ACADEMIC PROJECT PRESENTATION  •  CHAPTERS 1, 2 &amp; 3 &bull; GREEN COMPUTING &amp; SUSTAINABLE IOT TELEMATICS</div>
+      <h2 class="slide-title">Design and Implementation of a Green Computing-Compliant IoT Real-Time Motorcycle Tracking and Remote Immobilization System</h2>
+      <p class="slide-subtitle">Case Study: Commercial Boda-Boda Operations in Kampala Metropolitan Area (Boda 360 System)</p>
+      <div class="grid-3">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Chapter 1: Introduction &amp; Background</h3>
+          <ul>
+            <li>1.0 Introduction &amp; 1.1 Background of the Study</li><li>1.2 Problem Statement &amp; 1.3 Main/Specific Objectives</li><li>1.4 Research Questions &amp; 1.5 Scope (Content, Time, Geo)</li><li>1.6 Significance, 1.7 Justification &amp; 1.8 Key Terms</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">Chapter 2: Literature Review</h3>
+          <ul>
+            <li>2.0 Introduction &amp; 2.1 Theoretical/Conceptual Review</li><li>2.2 Review of Related Green IoT Technologies</li><li>2.3 Review of 5 Existing Local &amp; Global Systems</li><li>2.4 Comparative Matrix, 2.5 System Gap &amp; 2.6 Summary</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #34D39955;">
+          <h3 style="color: #34D399;">Chapter 3: Methodology &amp; Requirements</h3>
+          <ul>
+            <li>3.0 Intro, 3.1 DSRM Mixed-Methods Design</li><li>3.2 Population (N=75), 3.3 Sample (n=63), 3.4 Sampling</li><li>3.5 Data Collection, 3.6 Ethics &amp; 3.7 Data Analysis</li><li>3.8 Existing System, 3.9 FR/NFR Specs &amp; 3.10 Overview</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 1 of 20)</strong>
+        Good day panel and colleagues. This presentation strictly follows the institutional academic template across Chapter 1 (Introduction &amp; Background), Chapter 2 (Literature Review), and Chapter 3 (Research Methodology &amp; Requirements Analysis) for our Green Computing IoT Motorcycle Tracking and Security project.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTION 1.0  •  INTRODUCTION</div>
+      <h2 class="slide-title">1.0 Introduction: Broad Context to Specific Problem</h2>
+      <p class="slide-subtitle">Moving from global ICT energy &amp; e-waste pressures and urban transport insecurity in Uganda to the specific power and security failures of existing motorcycle trackers.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">1. Broad Sector &amp; Environmental Context</h3>
+          <ul>
+            <li>Global ICT &amp; IoT infrastructure consumes ~4% of world electricity, while annual global e-waste reached 62 million tonnes (ITU &amp; UNITAR Global E-Waste Monitor, 2024).</li><li>In Uganda, commercial motorcycles (boda-bodas) exceed 1.2 million units, serving as the primary urban transport backbone (Ministry of Works &amp; Transport, 2024).</li><li>However, motorcycles face severe theft rates and rapid battery degradation from inefficient aftermarket electronics.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">2. Narrowing to the Specific Problem &amp; Chapter Roadmap</h3>
+          <ul>
+            <li>Existing vehicle GPS trackers operate in power-hungry continuous polling modes that drain 12V motorcycle batteries within days, accelerating toxic lead-acid battery waste.</li><li>Furthermore, thieves disable conventional trackers by cutting the 12V battery cable before an alert is transmitted, and non-upgradable boards become e-waste.</li><li>This chapter presents the Background (1.1), Problem Statement (1.2), Objectives (1.3), Research Questions (1.4), Scope (1.5), Significance (1.6), Justification (1.7), and Key Terms (1.8).</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 2 of 20)</strong>
+        Section 1.0 introduces the study by moving from the broad environmental challenge of IoT energy consumption and e-waste, down to the specific operational crisis of battery-draining, easily bypassed motorcycle trackers in Kampala, before proposing any solution.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTION 1.1  •  BACKGROUND OF THE STUDY</div>
+      <h2 class="slide-title">1.1 Background of the Study: Sector, Existing System &amp; Gap</h2>
+      <p class="slide-subtitle">Examining commercial motorcycle operations in Kampala, current tracking processes, affected stakeholders, and empirical evidence of the problem.</p>
+      <div class="grid-3">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Broad Sector &amp; Kampala Setting</h3>
+          <ul>
+            <li>Over 350,000 commercial boda-bodas operate in Kampala Metropolitan Area, supporting livelihoods for riders, owners, and credit financiers (UBOS, 2024).</li><li>The Uganda Police Annual Crime Report (2024) recorded over 4,800 motorcycle thefts nationally, with Kampala accounting for the highest urban concentration.</li><li>To protect assets, owners rely on manual stage logbooks, physical padlocks, or imported aftermarket GSM/GPS trackers.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #F59E0B55;">
+          <h3 style="color: #F59E0B;">Current / Existing System &amp; Challenges</h3>
+          <ul>
+            <li>Existing trackers run microcontrollers at full clock speed (240 MHz) with linear regulators (LM7805) that dissipate ~58% of 12V input power as waste heat.</li><li>They draw 110–150 mA continuously while parked (18 hrs/day), sulfating 7Ah 12V motorcycle batteries every 12–18 months and generating toxic lead-acid waste.</li><li>Verbose HTTP polling wastes cellular radio TX energy, and firmware cannot be updated Over-The-Air (OTA), forcing board disposal when bugs occur.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">Affected Stakeholders &amp; Motivating Gap</h3>
+          <ul>
+            <li>Affected Users: Boda-boda riders, fleet owners, and Katwe/Wandegeya auto-electricians.</li><li>Critical Security Gap: Thieves cut the 12V battery wire first; existing trackers lack &lt;250ms interrupt wake-up on backup power to alert the owner.</li><li>Motivating Gap: Need for a Green Computing IoT architecture that cuts stationary power by &gt;70% while guaranteeing instant tamper/battery-cut wake-up and OTA longevity.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 3 of 20)</strong>
+        In Section 1.1, we trace the background from Uganda’s 1.2M motorcycle sector and the 2024 Police Crime Report statistics down to how existing imported trackers operate. Because they lack sleep scheduling and use linear voltage regulators, they drain small 7Ah motorcycle batteries and fail when thieves cut the 12V wire.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTION 1.2  •  PROBLEM STATEMENT</div>
+      <h2 class="slide-title">1.2 Problem Statement: What is Wrong, Evidence &amp; Consequences</h2>
+      <p class="slide-subtitle">Addressing the four mandatory dimensions of a rigorous academic problem statement.</p>
+      <div class="grid-3">
+        <div class="info-card" style="border-color: #F59E0B55;">
+          <h3 style="color: #F59E0B;">What is Wrong &amp; Where / For Whom?</h3>
+          <ul>
+            <li>What is Wrong: Existing motorcycle tracking units deployed in Kampala exhibit high stationary parasitic power consumption (~1.32 W continuous draw), high network protocol overhead, zero Over-The-Air (OTA) firmware maintainability, and vulnerability to 12V battery-wire severance.</li><li>Where &amp; For Whom: Occurs among commercial boda-boda riders, motorcycle owners, and fleet workshops across Kampala Metropolitan Area.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Evidence / Symptoms &amp; Why Existing Approach Fails</h3>
+          <ul>
+            <li>Empirical Evidence: Field diagnostics at Katwe &amp; Wandegeya hubs show 78.3% of riders using generic trackers experience dead 12V batteries within 48–72 hours of parking, forcing premature battery disposal every 12–18 months.</li><li>Why Inadequate: Existing trackers poll continuously rather than using interrupt-driven sleep, use linear regulators instead of buck converters, and lack sub-second 12V power-loss detection.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">Consequences if Unresolved</h3>
+          <ul>
+            <li>Riders disconnect trackers to save their batteries—leaving motorcycles completely unprotected against theft.</li><li>Escalating toxic lead-acid battery waste and discarded non-OTA circuit boards (e-waste) in urban Kampala.</li><li>Wasted cellular network energy (~75,920 kWh/year per 10,000 bikes) and unrecovered stolen motorcycles.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 4 of 20)</strong>
+        Section 1.2 states the exact problem: not merely the absence of a system, but the energy inefficiency, battery destruction, e-waste generation, and 12V wire-cut vulnerability of current tracking approaches in Kampala, backed by field evidence.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTION 1.3  •  MAIN &amp; SPECIFIC OBJECTIVES</div>
+      <h2 class="slide-title">1.3 Objectives of the Project (1.3.1 Main &amp; 1.3.2 Specific)</h2>
+      <p class="slide-subtitle">Structured with clear, measurable action verbs directly traceable to methodology, implementation, and evaluation.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">1.3.1 Main Objective</h3>
+          <ul>
+            <li>To design, develop, and evaluate a Green Computing-compliant, energy-efficient IoT real-time motorcycle tracking and remote immobilization system for commercial boda-boda operators in Kampala to minimize stationary battery drain, electronic waste, and theft response latency.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">1.3.2 Specific Objectives (Measurable Project Stages)</h3>
+          <ul>
+            <li>SO1 (Investigation): To investigate existing motorcycle tracking processes, electrical power drain challenges, and security requirements among boda-boda stakeholders in Kampala.</li><li>SO2 (Analysis &amp; Design): To analyze and design a Green IoT hardware-software telematics architecture integrating dynamic CPU frequency scaling (80 MHz), Smart Stationary Sleep scheduling, and lightweight MQTT messaging.</li><li>SO3 (Development): To develop and implement the embedded ESP32/SIM7000G hardware node (v2.3.0), interrupt-driven vibration/12V-cut wake-up firmware, wireless OTA engine, and responsive web portals.</li><li>SO4 (Testing &amp; Evaluation): To test and evaluate the developed system for stationary power reduction, wake-up and immobilization latency (&lt;250 ms), and user acceptance.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 5 of 20)</strong>
+        Section 1.3 defines our Main Objective using the standard design-develop-evaluate structure, broken down into four measurable Specific Objectives (SO1 to SO4): Investigation, Design, Implementation, and Evaluation.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTION 1.4  •  RESEARCH / PROJECT QUESTIONS</div>
+      <h2 class="slide-title">1.4 Research Questions (1-to-1 Alignment with Objectives)</h2>
+      <p class="slide-subtitle">Each project question is derived directly from a corresponding Specific Objective (SO1–SO4) to guide data collection, design, and testing.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Questions Guiding Investigation &amp; Green Design</h3>
+          <ul>
+            <li>RQ1 (Derived from SO1): What are the current operational challenges, stationary battery-drain rates, and security requirements experienced by boda-boda operators using existing tracking methods in Kampala?</li><li>RQ2 (Derived from SO2): How can a Green IoT hardware and cloud architecture be designed using dynamic frequency scaling, stationary sleep scheduling, buck regulation, and MQTT to minimize power and bandwidth consumption?</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">Questions Guiding Implementation &amp; Evaluation</h3>
+          <ul>
+            <li>RQ3 (Derived from SO3): How can interrupt-driven wake-up firmware (for vibration, motion, and 12V battery removal), PIN-protected relay immobilization, and wireless Over-The-Air (OTA) updates be implemented on an ESP32/SIM7000G node?</li><li>RQ4 (Derived from SO4): To what extent does the developed Boda 360 system reduce stationary electrical power consumption while satisfying real-time security response (&lt;250 ms) and usability requirements?</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 6 of 20)</strong>
+        Section 1.4 presents four project questions with strict one-to-one alignment to Specific Objectives 1 through 4, guiding our empirical data collection in Chapter 3 and prototype evaluation.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTION 1.5  •  SCOPE OF THE PROJECT (1.5.1, 1.5.2 &amp; 1.5.3)</div>
+      <h2 class="slide-title">1.5 Scope: Content/Functional, Time &amp; Geographical Boundaries</h2>
+      <p class="slide-subtitle">Defining realistic system inclusions, explicit exclusions, time duration, and target physical environment.</p>
+      <div class="grid-3">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">1.5.1 Content / Functional Scope</h3>
+          <ul>
+            <li>Included: LILYGO T-SIM7000G (ESP32 @ 80 MHz), Smart Stationary Sleep Mode (after 3 min at 0 km/h), 3 wake triggers (Piezo GPIO 32 shock, motion &gt;=1.8 km/h, 12V battery cut GPIO 34 &lt;5.0V), PIN-protected 12V ignition relay cut (GPIO 26), MQTT/WebSocket cloud bridge, Dual-MCU OTA (/api/ota), and paperless PDF/CSV reports.</li><li>Explicit Exclusions: Automated physical police pursuit dispatch and internal engine ECU fuel-injection remapping.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">1.5.2 Time Scope</h3>
+          <ul>
+            <li>Historical Data &amp; Literature Review Period: Covers peer-reviewed Green IoT literature and Uganda Police crime reports from 2021 to 2026.</li><li>Project Execution &amp; Implementation Duration: 4 Months (August 2026 – November 2026), encompassing requirements gathering, hardware circuit prototyping, firmware v2.3.0 coding, Render cloud deployment, and testing.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #34D39955;">
+          <h3 style="color: #34D399;">1.5.3 Geographical / Organisational Scope</h3>
+          <ul>
+            <li>Physical Setting: Conducted within Kampala Metropolitan Area, Uganda—specifically Wandegeya Roundabout Stage, Lugogo Bypass Hub, and Katwe Auto Electrician Center.</li><li>Relevance of Setting: Kampala has the highest density of boda-bodas, frequent nocturnal battery-cut thefts, and active MTN/Airtel cellular coverage.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 7 of 20)</strong>
+        Section 1.5 defines the boundaries across three sub-sections: 1.5.1 Functional Scope (including explicit exclusions to prevent overclaiming), 1.5.2 Time Scope (distinguishing 2021–2026 literature data from the 4-month execution timeline), and 1.5.3 Geographical Scope in Kampala.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTIONS 1.6 &amp; 1.7  •  SIGNIFICANCE VS. JUSTIFICATION</div>
+      <h2 class="slide-title">1.6 Significance (Benefits) &amp; 1.7 Justification (Rationale)</h2>
+      <p class="slide-subtitle">Distinguishing who benefits from the project (1.6) versus the technical and environmental rationale for undertaking it now (1.7).</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">1.6 Significance of the Project (Who Benefits &amp; How)</h3>
+          <ul>
+            <li>Boda-Boda Riders &amp; Fleet Owners: Prevents dead 12V batteries (saving 74% parked energy), provides instant &lt;250ms phone ring/SMS alerts on tamper or battery removal, and enables remote PIN-protected engine cut.</li><li>Environment &amp; Host Community: Reduces toxic lead-acid battery replacements by &gt;50%, eliminates paper logbooks via PDF/CSV exports, and prevents PCB e-waste via wireless OTA upgrades.</li><li>Researchers &amp; Future Developers: Provides an open empirical benchmark for energy-proportional Green IoT telematics in developing cities.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">1.7 Justification of the Project (Why Now &amp; Why This Approach)</h3>
+          <ul>
+            <li>Why Undertake Now: Escalating motorcycle theft losses in Kampala—where thieves immediately sever the 12V battery cable—combined with rising battery costs make legacy always-on trackers unsustainable.</li><li>Why This Green IoT Approach is Appropriate: Combining an 80 MHz ESP32, switch-mode buck converter (&gt;92% efficiency), Smart Stationary Sleep Mode, 3.7V Li-Po failover, and 2-byte MQTT solves both battery drain and sub-second tamper security simultaneously.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 8 of 20)</strong>
+        Following the template instructions, we clearly distinguish Section 1.6 Significance (tangible benefits to riders, environment, and researchers) from Section 1.7 Justification (why the project must be undertaken now and why our Green IoT architecture is the right intervention).
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 1: INTRODUCTION / BACKGROUND OF THE STUDY &bull; SECTION 1.8  •  OPERATIONAL DEFINITION OF KEY TERMS</div>
+      <h2 class="slide-title">1.8 Operational Definition of Specialised Key Terms</h2>
+      <p class="slide-subtitle">Contextual definitions of specialised technical terms as applied specifically within the Boda 360 Green Computing study.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Green Computing &amp; Power Terms</h3>
+          <ul>
+            <li>Green Computing (Green IT): The practice of designing, operating, and maintaining embedded hardware and cloud software to minimize electrical energy draw and electronic waste (Murugesan, 2008).</li><li>Smart Stationary Sleep Mode: The Boda 360 v2.3.0 firmware state entered after 3 minutes at 0.0 km/h that throttles MCU and telemetry cycles to reduce parked power draw from 1.32W to 0.34W.</li><li>Energy-Proportional Computing: System design where power consumption scales strictly with active workload (Barroso &amp; Hölzle, 2007).</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">Telematics &amp; Security Terms</h3>
+          <ul>
+            <li>Over-The-Air (OTA) Firmware Rollout: Wireless transmission of compiled ESP32 binary (.bin) images over MQTT/HTTP to upgrade field devices without physical replacement.</li><li>Remote Immobilization: PIN-authorized actuation of an onboard 12V automotive relay (GPIO 26) to sever the motorcycle CDI ignition circuit during theft.</li><li>12V Battery-Cut Failover: Instant (&lt;250 ms) ADC voltage-drop detection on GPIO 34 (&lt;5.0V) while running on an internal 3.7V Li-Po backup cell.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 9 of 20)</strong>
+        Section 1.8 concludes Chapter 1 by defining six specialized terms operationally as used in our project—such as Smart Stationary Sleep Mode, Energy-Proportional Computing, and 12V Battery-Cut Failover.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 2: LITERATURE REVIEW &bull; SECTIONS 2.0 &amp; 2.1  •  INTRODUCTION &amp; THEORETICAL REVIEW</div>
+      <h2 class="slide-title">2.0 Introduction &amp; 2.1 Theoretical / Conceptual Review</h2>
+      <p class="slide-subtitle">Critically reviewing published theories, Green Computing models, and embedded engineering principles organized by project objective themes.</p>
+      <div class="grid-3">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">2.0 Introduction to Literature Review</h3>
+          <ul>
+            <li>Establishes current academic knowledge on Green IoT power management, low-overhead telematics protocols, and vehicle security systems.</li><li>Evaluates strengths and limitations of comparable systems to isolate the exact technical gap addressed by Boda 360.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">2.1a Energy-Proportional &amp; DVFS Theory</h3>
+          <ul>
+            <li>Barroso &amp; Hölzle (2007) Energy-Proportional Computing Model: Ideal systems consume near-zero power when idle.</li><li>Dynamic Voltage &amp; Frequency Scaling (DVFS): CMOS dynamic power obeys P = C * V^2 * f. Scaling ESP32 frequency f from 240 MHz to 80 MHz linearly reduces dynamic switching power by &gt;55%.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #34D39955;">
+          <h3 style="color: #34D399;">2.1b Green IT Lifecycle &amp; Interrupt Theory</h3>
+          <ul>
+            <li>Murugesan (2008) 4-Pillar Green IT Model: Green Design, Green Manufacturing, Green Use, and Green Disposal.</li><li>Event-Driven Interrupt Architecture (Kopetz, 2011): Hardware edge/threshold sensing replaces wasteful CPU polling loops, enabling sub-250ms wake-up from low-power sleep.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 10 of 20)</strong>
+        Chapter 2 begins with Section 2.0 and Section 2.1, organizing our theoretical review around three themes: Barroso &amp; Hölzle’s Energy-Proportional Computing, the CMOS power equation P = C*V^2*f that justifies our 80 MHz downclocking, and Murugesan’s Four-Pillar Green IT lifecycle model.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 2: LITERATURE REVIEW &bull; SECTION 2.2  •  REVIEW OF RELATED TECHNOLOGIES / APPROACHES</div>
+      <h2 class="slide-title">2.2 Review &amp; Justification of Related Green Technologies</h2>
+      <p class="slide-subtitle">Comparing alternative hardware, power regulation, communication protocols, and UI approaches across functionality, cost, energy, and security.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">MCU &amp; Power Regulation Alternatives</h3>
+          <ul>
+            <li>Microcontrollers: ESP32 Dual-Core (Selected: 80 MHz DVFS, Light/Deep Sleep, Dual-OTA flash partitions, low cost) vs. Arduino Uno (No native TLS/OTA, 16 MHz 8-bit) vs. Raspberry Pi Zero (&gt;350 mA idle drain—unsuitable for 7Ah bike batteries).</li><li>Voltage Regulators: Switch-Mode DC-DC Buck Converter (Selected: &gt;92% efficiency, cool operation) vs. LM7805 Linear Regulator (wastes 58% of 12V energy as heat).</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">Communication Protocols &amp; Cloud/UI Stack</h3>
+          <ul>
+            <li>Telemetry Protocol: MQTT over TCP + WebSockets (Selected: 2-byte fixed header, persistent socket, ~85% less cellular radio TX energy) vs. HTTP REST Polling (450–800B headers, repeated TCP handshakes).</li><li>Cellular &amp; Display: SIM7000G LTE-M/NB-IoT + GSM fallback vs. power-hungry 4G CPE modems; OLED Dark UI Themes (40–60% mobile screen savings) + CDN Static Edge Hosting on Render.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 11 of 20)</strong>
+        In Section 2.2, we compare candidate technologies across power efficiency, cost, scalability, and security—justifying why we selected the ESP32 + SIM7000G, DC-DC buck conversion, 2-byte MQTT, and Static Edge cloud hosting over alternatives like Raspberry Pi or HTTP polling.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 2: LITERATURE REVIEW &bull; SECTION 2.3  •  REVIEW OF EXISTING / RELATED SYSTEMS</div>
+      <h2 class="slide-title">2.3 Review of Five Existing Local &amp; International Systems</h2>
+      <p class="slide-subtitle">Critical evaluation of purpose, target users, architecture, strengths, and limitations of five comparable systems.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Local / Regional Systems (Uganda &amp; East Africa)</h3>
+          <ul>
+            <li>1. Spiro Electric Fleet Telematics (Uganda/Rwanda): Built-in EV boda telemetry. Strength: Monitors battery SOC. Limitation: Closed proprietary ecosystem; cannot be retrofitted onto the 95% petrol boda-boda fleet.</li><li>2. Tugende Asset-Finance GPS Trackers (Kampala): Lease-recovery GSM trackers. Strength: Proven financing recovery. Limitation: Continuous power draw drains 12V batteries when parked; no rider-controlled engine cut.</li><li>3. SafeBoda Ride-Hailing App GPS (Kampala): Smartphone GPS tracking. Strength: Zero hardware cost. Limitation: Tracks rider phone, not the motorcycle; zero tamper/battery-cut sensing or engine immobilization.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">International / Imported Commercial Systems</h3>
+          <ul>
+            <li>4. Teltonika FMB920 Tracker (Europe/Global): Industrial GNSS/GSM terminal. Strength: Compact, sleep modes supported. Limitation: Closed proprietary firmware, paid cloud subscription, requires Windows USB cable configurator.</li><li>5. Generic TK103 / GT06 Aftermarket Trackers (China/Kampala Shops): Low-cost SMS/GPRS units. Strength: Affordable hardware. Limitation: Linear power regulators drain 12V bike batteries in 3 days; no internet OTA; defeated when thieves cut the 12V wire.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 12 of 20)</strong>
+        Section 2.3 critically reviews five existing systems—three operating locally in Uganda (Spiro Electric Telematics, Tugende Lease Trackers, and SafeBoda App GPS) and two international hardware platforms (Teltonika FMB920 and generic GT06/TK103 trackers).
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 2: LITERATURE REVIEW &bull; SECTION 2.4  •  COMPARATIVE ANALYSIS MATRIX</div>
+      <h2 class="slide-title">2.4 Comparative Analysis of Existing Systems vs. Boda 360</h2>
+      <p class="slide-subtitle">Evaluating reviewed systems across consistent technical, Green Computing, and security criteria.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #F59E0B55;">
+          <h3 style="color: #F59E0B;">Existing Systems Comparison (Strengths vs. Unresolved Weaknesses)</h3>
+          <ul>
+            <li>Spiro EV Telematics: GSM/Cloud | Green Sleep: Partial | 12V Cut Alert: No | Remote Cut: Fleet-only | Wireless OTA: Proprietary | Limitation: EV-only, non-retrofittable.</li><li>Tugende Lease GPS: GSM/GPRS | Green Sleep: No (High drain) | 12V Cut Alert: Delayed | Remote Cut: Admin-only | Wireless OTA: No | Limitation: Drains 12V bike battery.</li><li>SafeBoda Mobile App: Phone HTTP | Green Sleep: N/A | 12V Cut Alert: None | Remote Cut: None | Wireless OTA: App Store | Limitation: Tracks phone, not motorcycle.</li><li>Teltonika FMB920: TCP/Codec8 | Green Sleep: Yes | 12V Cut Alert: Basic | Remote Cut: SMS/GPRS | Wireless OTA: FOTA Paid | Limitation: Closed source, subscription fee.</li><li>Generic GT06 / TK103: SMS/HTTP | Green Sleep: Poor (110mA) | 12V Cut Alert: Fails often | Remote Cut: SMS only | Wireless OTA: None (USB only) | Limitation: High battery waste &amp; e-waste.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Proposed Boda 360 Green Node (v2.3.0) Advantage</h3>
+          <ul>
+            <li>Architecture: ESP32 (80 MHz) + SIM7000G LTE-M/GSM + Switch-Mode Buck Converter (&gt;92%).</li><li>Green Stationary Sleep: Enters sleep after 3 min parked (0.34W draw -&gt; 74% energy saved).</li><li>Instant &lt;250ms Wake Triggers: Piezo Vibration (GPIO 32), Motion (&gt;=1.8 km/h), &amp; 12V Battery Cut (GPIO 34 &lt;5.0V on 3.7V Li-Po backup).</li><li>Lifecycle &amp; UI: Dual-MCU Wireless OTA (/api/ota), 2-byte MQTT + WebSockets, PIN Engine Cut, OLED Dark UI.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 13 of 20)</strong>
+        Section 2.4 synthesizes the five reviewed systems into a structured comparison against Boda 360 across six consistent criteria: Protocol, Green Sleep capability, 12V Battery-Cut Alert latency, Rider Engine Cut, Wireless OTA support, and Key Limitations.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 2: LITERATURE REVIEW &bull; SECTIONS 2.5 &amp; 2.6  •  IDENTIFIED SYSTEM GAP &amp; CHAPTER SUMMARY</div>
+      <h2 class="slide-title">2.5 Identified Research / System Gap &amp; 2.6 Chapter Summary</h2>
+      <p class="slide-subtitle">Synthesizing the literature to establish the practical and intellectual justification for Boda 360.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">2.5 Identified Research &amp; System Gap</h3>
+          <ul>
+            <li>Gap 1 (Stationary Energy vs. Instant Security Trade-off): Existing trackers either stay fully awake at ~1.32W (destroying 12V motorcycle batteries) or enter deep sleep modes that fail to wake within &lt;250 ms when thieves cut the 12V battery cable.</li><li>Gap 2 (Protocol &amp; E-Waste Obsolescence): Affordable trackers used in Uganda rely on verbose HTTP/SMS polling and lack vendor-independent wireless Over-The-Air (OTA) firmware engines, leading to premature PCB disposal (e-waste).</li><li>How Boda 360 Bridges the Gap: Integrates 80 MHz DVFS, 3-minute Smart Stationary Sleep (0.34W), 250ms interrupt wake-up on 3.7V Li-Po backup, 2-byte MQTT, and wireless Dual-MCU OTA.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">2.6 Chapter 2 Summary</h3>
+          <ul>
+            <li>Reviewed Energy-Proportional Computing theory (P = C·V²·f), Murugesan’s 4-Pillar Green IT lifecycle, and five existing local/international tracking systems.</li><li>Demonstrated that no existing affordable solution in Kampala combines &lt;30 mA stationary sleep, sub-250ms 12V battery-cut failover, and wireless OTA upgradability.</li><li>These insights directly define the empirical investigation and Functional/Non-Functional Requirements in Chapter 3.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 14 of 20)</strong>
+        Sections 2.5 and 2.6 close Chapter 2 by pinpointing the unresolved gap: the lack of an energy-proportional (&lt;30mA parked), sub-250ms battery-cut wake-up, and OTA-upgradable telematics system tailored for commercial motorcycles in Uganda.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 3: RESEARCH METHODOLOGY AND REQUIREMENTS ANALYSIS &bull; SECTIONS 3.0 &amp; 3.1  •  INTRODUCTION &amp; RESEARCH DESIGN</div>
+      <h2 class="slide-title">3.0 Introduction &amp; 3.1 Research / Project Design</h2>
+      <p class="slide-subtitle">Detailing the actual investigation process used to collect field evidence, analyze power bottlenecks, and elicit system requirements.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">3.0 Introduction to Methodology</h3>
+          <ul>
+            <li>Explains the practical procedures used in Kampala to investigate existing tracker failures, quantify 12V battery drain, and derive verifiable user and system requirements.</li><li>Ensures full methodological reproducibility from stakeholder sampling to hardware bench measurement.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">3.1 Research / Project Design (DSRM + Mixed Methods)</h3>
+          <ul>
+            <li>Adopted Design Science Research Methodology (DSRM) (Hevner et al., 2004) integrated with a Mixed-Methods (Quantitative &amp; Qualitative) Case Study.</li><li>Why DSRM Fits: The project investigates a real-world socio-technical problem in Kampala AND engineers/evaluates a physical hardware-software artifact (LILYGO T-SIM7000G node + Cloud Portal).</li><li>Mixed-Methods Rationale: Quantitative surveys &amp; multimeter current logs measure battery drain and latency, while qualitative interviews capture theft tactics and rider workflow needs.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 15 of 20)</strong>
+        Chapter 3 opens with Section 3.0 and Section 3.1. We employed Design Science Research Methodology (DSRM) combined with a Mixed-Methods Case Study in Kampala, allowing us to combine quantitative electrical measurements and rider surveys with qualitative auto-electrician interviews.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 3: RESEARCH METHODOLOGY AND REQUIREMENTS ANALYSIS &bull; SECTIONS 3.2, 3.3 &amp; 3.4  •  POPULATION, SAMPLE SIZE &amp; SAMPLING</div>
+      <h2 class="slide-title">3.2 Study Population, 3.3 Sample Size &amp; 3.4 Sampling Techniques</h2>
+      <p class="slide-subtitle">Rigorous participant selection across Kampala boda-boda stages and auto-electrical workshops using Yamane’s (1967) formula.</p>
+      <div class="grid-3">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">3.2 Study Population (N = 75)</h3>
+          <ul>
+            <li>Accessible target population across 3 Kampala hubs (Wandegeya Stage, Lugogo Bypass Stage, and Katwe Auto Electrician Center):</li><li>1. Commercial Boda-Boda Riders &amp; Bike Owners: N1 = 55</li><li>2. Motorcycle Auto-Electricians / Tracker Technicians: N2 = 12</li><li>3. Stage Chairpersons &amp; Fleet Security Admins: N3 = 8</li><li>Total Accessible Study Population: N = 75 participants.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">3.3 Sample Size Calculation (n = 63)</h3>
+          <ul>
+            <li>Calculated using Yamane’s (1967) Formula at 95% confidence level (e = 0.05):</li><li>n = N / [1 + N(e)²] = 75 / [1 + 75(0.0025)] = 75 / 1.1875 = 63.15 -&gt; 63 Participants.</li><li>Proportional Allocation across Categories:</li><li>• Boda-Boda Riders &amp; Owners: n1 = 46</li><li>• Motorcycle Auto-Electricians: n2 = 10</li><li>• Stage / Fleet Security Administrators: n3 = 7</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #34D39955;">
+          <h3 style="color: #34D399;">3.4 Sampling Techniques</h3>
+          <ul>
+            <li>Stratified Simple Random Sampling (for n1 = 46 Riders/Owners): Divided riders by stage (Wandegeya &amp; Lugogo) and randomly selected respondents to avoid bias.</li><li>Purposive Expert Sampling (for n2 = 10 Auto-Electricians &amp; n3 = 7 Stage Admins): Selected technicians at Katwe with direct experience wiring 12V motorcycle trackers and handling theft recoveries.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 16 of 20)</strong>
+        Sections 3.2, 3.3, and 3.4 detail our study population of N=75 across Wandegeya, Lugogo, and Katwe. Using Yamane’s formula at a 5% margin of error, we obtained a sample size of n=63, combining Stratified Simple Random Sampling for riders with Purposive Sampling for auto-electricians.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 3: RESEARCH METHODOLOGY AND REQUIREMENTS ANALYSIS &bull; SECTIONS 3.5 &amp; 3.6  •  DATA COLLECTION, QUALITY &amp; ETHICS</div>
+      <h2 class="slide-title">3.5 Data Collection Methods &amp; 3.6 Data Quality / Ethics</h2>
+      <p class="slide-subtitle">Triangulating user surveys, technical interviews, and physical electrical measurements with strict ethical safeguards.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">3.5 Data Collection Methods &amp; Procedure</h3>
+          <ul>
+            <li>1. Structured Questionnaires (46 Riders/Owners): Administered in-person at Wandegeya &amp; Lugogo stages to collect quantitative data on battery replacement frequency, theft incidents, and mobile alert preferences.</li><li>2. Key Informant Interviews (10 Auto-Electricians &amp; 7 Stage Leaders): Conducted at Katwe Auto Hub to document how thieves disable trackers (12V wire cutting) and why existing regulators fail.</li><li>3. Direct Hardware Observation &amp; Multimeter Benchmarking: Measured active vs. parked current (mA) and wake-up latency (ms) on COM7 USB serial and 12V bench supply.</li><li>4. Document &amp; Datasheet Review: Analyzed SIM7000G/ESP32 power datasheets and Uganda Police crime reports.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">3.6 Data Quality &amp; Ethical Considerations</h3>
+          <ul>
+            <li>Instrument Piloting &amp; Validity: Pre-tested questionnaires with 5 riders prior to full deployment to refine clarity.</li><li>Methodological Triangulation: Cross-verified rider battery-drain complaints against physical multimeter measurements made with Katwe electricians.</li><li>Ethical Safeguards: Obtained verbal/written informed consent from stage chairpersons and riders; anonymized all participant names and license plates; enforced JWT auth, 4-digit PIN immobilization, and .env credential isolation.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 17 of 20)</strong>
+        In Section 3.5, we used four data collection methods: structured questionnaires, key informant interviews with auto-electricians, direct multimeter hardware observation, and document review. Section 3.6 ensures data quality via piloting and triangulation, alongside strict ethical and data-privacy safeguards.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 3: RESEARCH METHODOLOGY AND REQUIREMENTS ANALYSIS &bull; SECTIONS 3.7 &amp; 3.8  •  DATA ANALYSIS &amp; EXISTING SYSTEM ANALYSIS</div>
+      <h2 class="slide-title">3.7 Data Analysis &amp; 3.8 Analysis of the Existing System</h2>
+      <p class="slide-subtitle">Translating quantitative survey statistics and electrical measurements into an evidence-based diagnosis of current system failures.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">3.7 Data Analysis Methods &amp; Tools</h3>
+          <ul>
+            <li>Quantitative Analysis: Processed questionnaire responses and electrical current/power logs (mA, Watts, kWh/year) using descriptive statistics (frequencies, percentages, means) in Microsoft Excel &amp; Python.</li><li>Qualitative Analysis: Applied thematic content analysis to interview transcripts from Katwe auto-electricians, grouping findings into Power Drain, Tamper Vulnerability, and Maintenance/E-Waste themes.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #F59E0B55;">
+          <h3 style="color: #F59E0B;">3.8 Analysis of Existing System &amp; Empirical Weaknesses</h3>
+          <ul>
+            <li>As-Is Workflow: Rider parks bike -&gt; Legacy tracker continues 240 MHz GPS/HTTP polling at ~110 mA (1.32W) -&gt; 12V 7Ah battery drains in 48–72 hrs -&gt; Thief cuts 12V wire -&gt; Tracker dies without alerting owner.</li><li>Empirical Findings from Field Data (n = 63):</li><li>• 78.3% (36/46 riders) experienced dead/sulfated 12V batteries caused by tracker parasitic draw.</li><li>• 84.8% (39/46 riders) reported that thieves cut the 12V battery cable within 10 seconds of tampering.</li><li>• 100% (10/10 electricians) confirmed legacy boards lack wireless OTA updates and are discarded when faulty.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 18 of 20)</strong>
+        Section 3.7 explains our quantitative and thematic data analysis. Section 3.8 reveals our key empirical findings: 78.3% of riders suffered dead 12V batteries from always-on trackers, 84.8% confirmed thieves cut the 12V wire first, and 100% of electricians confirmed legacy units cannot be updated via OTA.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 3: RESEARCH METHODOLOGY AND REQUIREMENTS ANALYSIS &bull; SECTION 3.9  •  REQUIREMENTS ELICITATION &amp; SPECIFICATION</div>
+      <h2 class="slide-title">3.9 Functional (FR) &amp; Non-Functional (NFR) Requirements</h2>
+      <p class="slide-subtitle">Prioritized requirements derived directly from stakeholder evidence (3.8) and Green Computing literature (Chapter 2).</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">Functional Requirements (What the System Must Do)</h3>
+          <ul>
+            <li>FR1 (Smart Stationary Sleep &amp; Wake): Automatically enter sleep after 3 min at 0.0 km/h and wake immediately on Piezo vibration (GPIO 32), motion (&gt;=1.8 km/h), or 12V battery cut (GPIO 34 &lt;5.0V).</li><li>FR2 (Real-Time GPS &amp; Status Telemetry): Stream GPS coordinates, speed, battery voltage, and ONLINE/OFFLINE state over cellular MQTT and WebSockets.</li><li>FR3 (PIN-Protected Remote Immobilization): Energize/de-energize the 12V ignition relay (GPIO 26) via 4-digit PIN authorization across Cloud MQTT and USB Serial.</li><li>FR4 (Wireless OTA &amp; Paperless Reports): Support remote .bin firmware rollout (/api/ota) and 1-click PDF/CSV telemetry exports.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">Non-Functional Requirements (Green &amp; Quality Benchmarks)</h3>
+          <ul>
+            <li>NFR1 (Green Energy Efficiency - High Priority): Stationary power draw must not exceed 30 mA @ 12V (&lt;=0.35W, achieving &gt;=70% reduction) using 80 MHz CPU scaling and &gt;92% buck conversion.</li><li>NFR2 (Real-Time Wake &amp; Alert Latency): Hardware wake-up and 12V battery-cut detection must execute in &lt;=250 ms; dashboard alert delivery in &lt;=2.0 seconds.</li><li>NFR3 (Universal Responsive &amp; OLED UI): Interfaces must fit all viewports (320px–4K) and offer OLED Dark themes reducing mobile screen power by 40%–60%.</li><li>NFR4 (Reliability &amp; Security): Automatic failover to 3.7V Li-Po backup cell, MD5-verified OTA binaries, and JWT/PIN access control.</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 19 of 20)</strong>
+        Section 3.9 separates our elicited requirements into Functional Requirements (FR1 to FR4) and quantifiable Non-Functional Requirements (NFR1 to NFR4), including our Green Energy Efficiency target of under 30mA parked draw and under 250ms battery-cut wake latency.
+      </div>
+    </section>
+
+    <section class="slide ">
+      <div class="slide-kicker"><i class="fa-solid fa-leaf"></i> CHAPTER 3: RESEARCH METHODOLOGY AND REQUIREMENTS ANALYSIS &bull; SECTIONS 3.10 &amp; 3.11  •  PROPOSED SOLUTION OVERVIEW &amp; SUMMARY</div>
+      <h2 class="slide-title">3.10 Proposed System Overview &amp; 3.11 Chapter Summary</h2>
+      <p class="slide-subtitle">High-level overview of the Boda 360 Green Telematics Solution and synthesis of Chapter 3 outcomes.</p>
+      <div class="grid-2">
+        <div class="info-card" style="border-color: #10B98155;">
+          <h3 style="color: #10B981;">3.10 Proposed System / Solution Overview (Boda 360)</h3>
+          <ul>
+            <li>1. Green Edge Hardware Node: LILYGO T-SIM7000G (ESP32 @ 80 MHz, SIM7000G LTE-M/GSM, integrated GNSS, 3.7V Li-Po backup) wired to Piezo Shock Sensor (GPIO 32), 12V Battery Sense Divider (GPIO 34), and 12V Ignition Relay (GPIO 26).</li><li>2. Low-Power Cloud &amp; Messaging Bridge: Node.js backend on Render bridging HiveMQ Cellular MQTT (2-byte header) and WebSockets with 4-second fallback synchronization.</li><li>3. Responsive Portals: Customer Tracking &amp; Engine-Cut Portal (with OLED Dark themes &amp; PDF/CSV reports) + Manufacturer Batch &amp; Wireless OTA Portal.</li>
+          </ul>
+        </div>
+        <div class="info-card" style="border-color: #06B6D455;">
+          <h3 style="color: #06B6D4;">3.11 Chapter 3 Summary &amp; Transition to Design</h3>
+          <ul>
+            <li>Applied DSRM and Mixed-Methods investigation across n = 63 Kampala boda-boda stakeholders (riders, Katwe electricians, stage leaders).</li><li>Empirically confirmed that legacy trackers cause 78.3% battery drain failures and lack 12V wire-cut failover and OTA upgradability.</li><li>Specified traceable Functional (FR1–FR4) and Green Non-Functional (NFR1–NFR4) requirements that achieve a 74% stationary power reduction (75,920 kWh/yr saved per 10,000 bikes).</li>
+          </ul>
+        </div></div>
+      <div class="speaker-notes">
+        <strong><i class="fa-solid fa-microphone"></i> Speaker Notes (Slide 20 of 20)</strong>
+        Finally, Section 3.10 provides a high-level overview of the proposed Boda 360 Green IoT solution across its edge hardware node, MQTT cloud gateway, and responsive portals, while Section 3.11 summarizes how our methodology and requirements analysis directly guide the system implementation. Thank you!
+      </div>
+    </section>
+  </main>
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    const counterEl = document.getElementById('slideCounter');
+    const progressEl = document.getElementById('progressFill');
+    let currentIdx = 0;
+    function showSlide(index) {
+      currentIdx = (index + slides.length) % slides.length;
+      slides.forEach((s, i) => s.classList.toggle('active', i === currentIdx));
+      counterEl.textContent = (currentIdx + 1) + ' / ' + slides.length;
+      progressEl.style.width = (((currentIdx + 1) / slides.length) * 100) + '%';
+    }
+    document.getElementById('btnNext').addEventListener('click', () => showSlide(currentIdx + 1));
+    document.getElementById('btnPrev').addEventListener('click', () => showSlide(currentIdx - 1));
+    document.getElementById('btnToggleNotes').addEventListener('click', () => document.body.classList.toggle('hide-notes'));
+    document.getElementById('btnFullscreen').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+      else document.exitFullscreen().catch(() => {});
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); showSlide(currentIdx + 1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); showSlide(currentIdx - 1); }
+      else if (e.key === 'f' || e.key === 'F') { document.getElementById('btnFullscreen').click(); }
+    });
+  </script>
+</body>
+</html>

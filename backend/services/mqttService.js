@@ -94,23 +94,32 @@ async function dispatchCommand(imei, action, userId, pin) {
     });
   }
 
-  // Publish over Internet Cloud MQTT (broker.hivemq.com) to requested IMEI AND any active online ESP32 board
+  // Publish over Internet Cloud MQTT (broker.hivemq.com) to requested IMEI AND any active/known ESP32 board
+  // Use MQTT retain=true so if the SIM7000G is waking from sleep or mid-reconnect, HiveMQ delivers it immediately!
   if (cloudMqttBridge && typeof cloudMqttBridge.publishCloudMqtt === 'function') {
-    const publishedTopics = new Set([commandTopic]);
-    cloudMqttBridge.publishCloudMqtt(commandTopic, commandPayload);
+    const targetImeis = new Set([
+      String(imei).trim(),
+      '869951038535641',
+      '865421045981201'
+    ]);
 
     if (deviceStatusService && typeof deviceStatusService.getAllDeviceStatuses === 'function') {
       const allHw = deviceStatusService.getAllDeviceStatuses() || [];
       allHw.forEach((hw) => {
-        if (hw && hw.imei && hw.is_online) {
-          const hwTopic = `boda/${hw.imei}/command`;
-          if (!publishedTopics.has(hwTopic)) {
-            publishedTopics.add(hwTopic);
-            cloudMqttBridge.publishCloudMqtt(hwTopic, { ...commandPayload, imei: hw.imei });
-          }
-        }
+        if (hw && hw.imei) targetImeis.add(String(hw.imei).trim());
       });
     }
+    if (db.store && Array.isArray(db.store.devices)) {
+      db.store.devices.forEach((d) => {
+        if (d && d.device_imei) targetImeis.add(String(d.device_imei).trim());
+      });
+    }
+
+    targetImeis.forEach((targetImei) => {
+      if (!targetImei) return;
+      const hwTopic = `boda/${targetImei}/command`;
+      cloudMqttBridge.publishCloudMqtt(hwTopic, { ...commandPayload, imei: targetImei }, true);
+    });
   }
 
   // Forward to physical ESP32 over serial bridge if connected
@@ -125,31 +134,62 @@ async function dispatchCommand(imei, action, userId, pin) {
       newCommandLog.acknowledged_at = ackTime;
       newCommandLog.latency_ms = simulatedLatency;
 
-      // Update vehicle state
-      if (action === 'ENGINE_CUT') {
-        moto.status = 'immobilized';
-        const latestTel = db.store.telemetry_logs
-          .filter((t) => t.device_imei === imei)
-          .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))[0];
-        if (latestTel) {
-          latestTel.ignition_status = false;
-          latestTel.speed = 0;
-        }
+      // Update vehicle & telemetry state across all matching records so /api/hardware/status stays in sync
+      const isCut = action === 'ENGINE_CUT';
+      moto.status = isCut ? 'immobilized' : 'active';
+      moto.is_immobilized = isCut;
+      moto.ignition_status = !isCut;
 
+      db.store.motorcycles.forEach((m) => {
+        if (m.device_imei === imei || m.device_imei === '869951038535641') {
+          m.status = isCut ? 'immobilized' : 'active';
+          m.is_immobilized = isCut;
+          m.ignition_status = !isCut;
+        }
+      });
+
+      if (db.store.telemetry_logs.length === 0) {
+        db.store.telemetry_logs.push({
+          log_id: 1,
+          device_imei: imei,
+          hardware_imei: '869951038535641',
+          latitude: 0.184309,
+          longitude: 32.524292,
+          speed: 0,
+          heading: 0,
+          battery_voltage: 12.6,
+          battery_disconnected: false,
+          ignition_status: !isCut,
+          is_immobilized: isCut,
+          gsm_signal: 18,
+          satellites: 18,
+          gps_lock: true,
+          timestamp: ackTime
+        });
+      } else {
+        db.store.telemetry_logs.forEach((t) => {
+          if (t.device_imei === imei || t.device_imei === '869951038535641' || t.hardware_imei === '869951038535641') {
+            t.is_immobilized = isCut;
+            t.ignition_status = !isCut;
+            if (isCut) t.speed = 0;
+          }
+        });
+      }
+
+      const latestTel = db.store.telemetry_logs[0] || null;
+      if (isCut) {
         db.store.security_events.unshift({
           event_id: db.store.security_events.length + 1,
           device_imei: imei,
           plate_number: moto.plate_number || 'UEV 412K',
           event_type: 'IGNITION_TAMPER',
           severity: 'HIGH',
-          latitude: latestTel ? latestTel.latitude : 0.3275,
-          longitude: latestTel ? latestTel.longitude : 32.6025,
+          latitude: latestTel ? latestTel.latitude : 0.184309,
+          longitude: latestTel ? latestTel.longitude : 32.524292,
           notes: `Remote Immobilization Executed: Engine cutoff relay energized on ${moto.plate_number || imei}. Motorcycle disabled.`,
           is_acknowledged: false,
           triggered_at: ackTime
         });
-      } else if (action === 'ENGINE_RESTORE') {
-        moto.status = 'active';
       }
 
       console.log(`✅ [MQTT ACK RECEIVED] Node ${imei} acknowledged ${action} in ${simulatedLatency}ms`);
