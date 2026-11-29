@@ -31,6 +31,54 @@ const app = express();
 const server = http.createServer(app);
 
 const PORT = process.env.PORT || 3000;
+const EDGE_SYNC_URL = 'https://boda360.akimronald.workers.dev/api/hardware/sync';
+let lastEdgeSyncMs = 0;
+
+function pushHardwareStateToCloudflareEdge(force = false) {
+  const now = Date.now();
+  if (!force && now - lastEdgeSyncMs < 2000) return;
+  lastEdgeSyncMs = now;
+
+  try {
+    const primary = deviceStatusService.getDeviceStatus();
+    const latestTel =
+      db.store.telemetry_logs && db.store.telemetry_logs.length > 0
+        ? db.store.telemetry_logs[db.store.telemetry_logs.length - 1]
+        : null;
+    const recentEvents = Array.isArray(db.store.security_events)
+      ? db.store.security_events.slice(0, 30)
+      : [];
+
+    fetch(EDGE_SYNC_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        device: primary,
+        devices: deviceStatusService.getAllDeviceStatuses(),
+        latest_telemetry: latestTel,
+        events: recentEvents,
+        motorcycles: db.store.motorcycles || [],
+        pushed_at: new Date().toISOString()
+      })
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (data && Array.isArray(data.pending_commands) && data.pending_commands.length > 0) {
+          for (const cmd of data.pending_commands) {
+            if (!cmd || !cmd.action) continue;
+            await mqttService.dispatchCommand(
+              cmd.device_imei || '869951038535641',
+              cmd.action,
+              1,
+              cmd.pin_code || '1234'
+            );
+          }
+        }
+      })
+      .catch(() => {});
+  } catch (_) {}
+}
 
 // Middleware
 app.use(
@@ -70,6 +118,17 @@ const sseClients = new Set();
 
 function broadcastToClients(data) {
   const message = JSON.stringify(data);
+
+  // Immediately sync any hardware telemetry, status, or alert to permanent Cloudflare Edge Worker
+  if (
+    data &&
+    (data.type === 'TELEMETRY_UPDATE' ||
+      data.type === 'DEVICE_STATUS' ||
+      data.type === 'SECURITY_ALERT' ||
+      data.type === 'COMMAND_ACKNOWLEDGED')
+  ) {
+    pushHardwareStateToCloudflareEdge(data.type !== 'TELEMETRY_UPDATE');
+  }
 
   // Broadcast to WebSockets
   wss.clients.forEach(client => {
@@ -204,7 +263,8 @@ app.get('/api/hardware/status', (req, res) => {
     success: true,
     device: primary,
     devices: deviceStatusService.getAllDeviceStatuses(),
-    latest_telemetry: latestTel
+    latest_telemetry: latestTel,
+    recent_events: Array.isArray(db.store.security_events) ? db.store.security_events.slice(0, 20) : []
   });
 });
 
@@ -282,6 +342,9 @@ async function start() {
 
     // Start wireless MTN Cellular MQTT subscriber for standalone SIM7000G telemetry & tamper rings
     cloudMqttBridge.startCloudMqttBridge(broadcastToClients);
+
+    // Periodic 3.5s sync with permanent Cloudflare Edge Worker (pushes live status & pulls queued edge commands)
+    setInterval(() => pushHardwareStateToCloudflareEdge(false), 3500);
 
     // Only run artificial route simulator when explicitly requested via ENABLE_SIMULATOR=true
     if (process.env.ENABLE_SIMULATOR === 'true') {

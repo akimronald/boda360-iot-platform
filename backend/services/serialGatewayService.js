@@ -267,6 +267,23 @@ function processSerialLine(line) {
     line.includes('[!]') ||
     line.includes('[GEOFENCE]') ||
     line.includes('[12V GUARD]') ||
+    line.includes('[MODEM]') ||
+    line.includes('+CPIN:') ||
+    line.includes('+CREG:') ||
+    line.includes('+CGREG:') ||
+    line.includes('+CEREG:') ||
+    line.includes('+CSQ:') ||
+    line.includes('+COPS:') ||
+    line.includes('+CNACT:') ||
+    line.includes('+CME ERROR') ||
+    line.includes('[CELLULAR') ||
+    line.includes('Cellular IP') ||
+    line.includes('Cellular PDP') ||
+    line.includes('Cellular MQTT') ||
+    line.includes('BODA 360 PERMANENT') ||
+    line.includes('Active Device IMEI') ||
+    line.includes('Bound Bike Plate') ||
+    line.includes('Owner Voice/SMS') ||
     line.includes('[MPU6050') ||
     line.includes('Piezo Sensor calibrated') ||
     line.includes('SMS delivered') ||

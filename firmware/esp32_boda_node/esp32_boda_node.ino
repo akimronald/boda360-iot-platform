@@ -110,7 +110,7 @@ unsigned long lastTelemetryTime = 0;
 unsigned long lastMqttReconnectTry = 0;
 const unsigned long TELEMETRY_INTERVAL =
     3000; // 3s telemetry cadence while awake / in motion
-const unsigned long MQTT_RECONNECT_INTERVAL = 30000; // 30s cellular MQTT retry
+const unsigned long MQTT_RECONNECT_INTERVAL = 12000; // 12s cellular MQTT retry
 
 // Smart Motion & Vibration-Wake Battery Saver Sleep State
 bool isPowerSaveSleep = false;
@@ -367,7 +367,8 @@ void loop() {
         updateGnssAndSignal();
         checkGeofencePerimeter();
       }
-      // Keep Cellular MQTT connected even during Smart Stationary Sleep Mode so ENGINE_CUT is always instant!
+      // Keep Cellular MQTT connected even during Smart Stationary Sleep Mode so
+      // ENGINE_CUT is always instant!
       if (!mqttConnected &&
           (millis() - lastMqttReconnectTry >= MQTT_RECONNECT_INTERVAL)) {
         lastMqttReconnectTry = millis();
@@ -408,7 +409,9 @@ void loop() {
       applyGeofenceCommand(serialCmd.substring(13));
     } else if (serialCmd.startsWith("AT") || serialCmd.startsWith("at")) {
       String r = sendAT(serialCmd, 2000);
-      Serial.println("[MODEM] " + r);
+      r.replace("\r", " ");
+      r.replace("\n", " ");
+      Serial.println("[MODEM] " + serialCmd + " -> " + r);
     } else if (serialCmd.length() > 0) {
       byte dummyBuf[256];
       unsigned int len = min((unsigned int)serialCmd.length(),
@@ -766,11 +769,18 @@ void handleIncomingSmsCommand(const String &sender, const String &smsText) {
   cmd.toUpperCase();
   Serial.println("[SMS RX <- " + sender + "]: " + cmd);
 
-  // Accept offline SMS commands from owner's registered phone (synced via NVS!)
-  if (!isAuthorizedOwnerSender(sender)) {
+  // Accept offline SMS commands from owner's registered phone OR when
+  // accompanied by PIN 1234
+  bool hasValidPin = (cmd.indexOf("1234") >= 0);
+  if (!isAuthorizedOwnerSender(sender) && !hasValidPin) {
     Serial.println("[SMS RX] Ignored SMS from unauthorized number: " + sender +
                    " (Owner: " + alertPhoneIntl + ")");
     return;
+  }
+  if (hasValidPin && sender.length() >= 8) {
+    normalizeAndSavePhoneNvs(sender);
+    Serial.println("[SMS RX] Updated owner phone in NVS via PIN auth: " +
+                   alertPhoneIntl);
   }
 
   if (cmd.indexOf("STOP") >= 0 || cmd.indexOf("LOCK") >= 0 ||
@@ -1009,9 +1019,22 @@ bool initSim7000G() {
  */
 bool connectCellularMqtt() {
   String creg = sendAT("AT+CREG?", 800);
+  creg.replace("\r", " ");
+  creg.replace("\n", " ");
   if (creg.indexOf(",1") < 0 && creg.indexOf(",5") < 0) {
-    Serial.println("[CELLULAR] Waiting for GSM network registration...");
-    return false;
+    String cgreg = sendAT("AT+CGREG?", 800);
+    cgreg.replace("\r", " ");
+    cgreg.replace("\n", " ");
+    String cpin = sendAT("AT+CPIN?", 800);
+    cpin.replace("\r", " ");
+    cpin.replace("\n", " ");
+    String csq = sendAT("AT+CSQ", 800);
+    csq.replace("\r", " ");
+    csq.replace("\n", " ");
+    Serial.println("[CELLULAR] Waiting for GSM network registration | CREG: " + creg + " | CGREG: " + cgreg + " | CPIN: " + cpin + " | CSQ: " + csq);
+    if (cgreg.indexOf(",1") < 0 && cgreg.indexOf(",5") < 0) {
+      return false;
+    }
   }
 
   String cops = sendAT("AT+COPS?", 1000);
@@ -1022,22 +1045,25 @@ bool connectCellularMqtt() {
   }
 
   String cnact = sendAT("AT+CNACT?", 1000);
-  if (cnact.indexOf("+CNACT: 1,\"0.0.0.0\"") >= 0 ||
-      cnact.indexOf("+CNACT: 1,") < 0) {
+  if (cnact.indexOf("\"0.0.0.0\"") >= 0 || cnact.indexOf("+CNACT:") < 0) {
     Serial.println("[CELLULAR] Activating GPRS PDP bearer (APN: " +
                    String(CELLULAR_APN) + ")...");
+    sendAT("AT+CGATT=1", 2000);
     sendAT("AT+CGDCONT=1,\"IP\",\"" + String(CELLULAR_APN) + "\"", 1000);
+    sendAT("AT+CNCFG=0,1,\"" + String(CELLULAR_APN) + "\"", 1000);
+    sendAT("AT+CNACT=0,1", 5000);
     sendAT("AT+CNACT=1,\"" + String(CELLULAR_APN) + "\"", 5000);
-    delay(800);
+    delay(1200);
     cnact = sendAT("AT+CNACT?", 1000);
   }
 
-  if (cnact.indexOf("+CNACT: 1,\"") >= 0 && cnact.indexOf("\"0.0.0.0\"") < 0) {
+  if (cnact.indexOf("+CNACT:") >= 0 && cnact.indexOf("\"0.0.0.0\"") < 0) {
     pdpActive = true;
     cnact.replace("OK", "");
     cnact.trim();
     Serial.println("[+] Cellular IP Bearer Active: " + cnact);
   } else {
+    Serial.println("[-] Cellular PDP not active yet: " + cnact);
     pdpActive = false;
     mqttConnected = false;
     return false;

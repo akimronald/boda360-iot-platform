@@ -4709,15 +4709,27 @@
       if (data && Array.isArray(data.devices) && data.devices.length > 0) {
         const statusByImei = {};
         let anyOnlineDevice = null;
+        let firstDevice = null;
         data.devices.forEach(d => {
           if (d && d.imei) statusByImei[d.imei] = d;
+          if (d && !firstDevice) firstDevice = d;
           if (d && d.is_online && !anyOnlineDevice) anyOnlineDevice = d;
         });
 
         state.bikes.forEach((bk, idx) => {
-          const matched =
+          let matched =
             statusByImei[bk.imei] ||
             (idx === state.activeBikeIndex && anyOnlineDevice ? anyOnlineDevice : null);
+
+          // If the user has a single registered bike (or accidentally entered a phone number/custom ID in the IMEI field)
+          // and our physical LILYGO/ESP32 board is online, automatically bind the live hardware telemetry & IMEI to it!
+          if (!matched && (state.bikes.length === 1 || idx === state.activeBikeIndex) && (anyOnlineDevice || firstDevice)) {
+            matched = anyOnlineDevice || firstDevice;
+          }
+          if (matched && matched.is_online && matched.imei && bk.imei !== matched.imei && state.bikes.length === 1) {
+            bk.hardwareImei = matched.imei;
+          }
+
           const manualFlag = isManualRecheck && idx === state.activeBikeIndex;
           if (matched) {
             applyDeviceConnectionStatus(matched, manualFlag);
@@ -4731,6 +4743,14 @@
             ...data.latest_telemetry,
             is_real_hardware: true,
             transport: (anyOnlineDevice && anyOnlineDevice.transport) || (data.device && data.device.transport) || 'USB_SERIAL'
+          });
+        }
+        if (Array.isArray(data.recent_events) && data.recent_events.length > 0) {
+          data.recent_events.forEach((ev) => {
+            if (ev && ev.event_id && !state.knownDangerEventIds.has(ev.event_id)) {
+              const ageMs = Date.now() - new Date(ev.triggered_at).getTime();
+              handleIncomingDangerAlert(ev, !ev.is_acknowledged && (isNaN(ageMs) || ageMs < 90000));
+            }
           });
         }
         syncDeviceOnlineOfflineUI(null);
