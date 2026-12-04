@@ -1,9 +1,9 @@
 # ☁️ Boda 360 — Live Cloudflare Edge URLs
 
-- **Customer Tracking Portal:** https://stronger-confidence-usd-beautifully.trycloudflare.com/customer
-- **Landing & Login Gateway:** https://stronger-confidence-usd-beautifully.trycloudflare.com/
-- **Manufacturer & OTA Portal:** https://stronger-confidence-usd-beautifully.trycloudflare.com/manufacturer
-- **Green Computing Presentation:** https://stronger-confidence-usd-beautifully.trycloudflare.com/green-computing.html
-- **Live WebSocket Stream:** `wss://stronger-confidence-usd-beautifully.trycloudflare.com/ws/telemetry`
+- **Customer Tracking Portal:** https://overseas-whilst-lenses-earn.trycloudflare.com/customer
+- **Landing & Login Gateway:** https://overseas-whilst-lenses-earn.trycloudflare.com/
+- **Manufacturer & OTA Portal:** https://overseas-whilst-lenses-earn.trycloudflare.com/manufacturer
+- **Green Computing Presentation:** https://overseas-whilst-lenses-earn.trycloudflare.com/green-computing.html
+- **Live WebSocket Stream:** `wss://overseas-whilst-lenses-earn.trycloudflare.com/ws/telemetry`
 
-> Started at: `2026-11-29T20:14:14.913Z` (Run `npm run cloudflare` anytime to launch)
+> Started at: `2026-12-04T12:17:22.785Z` (Run `npm run cloudflare` anytime to launch)

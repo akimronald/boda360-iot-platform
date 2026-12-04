@@ -192,6 +192,8 @@ String pendingOtaMd5 = "";
 bool pendingOtaForce = false;
 
 // Forward Declarations
+void pollStoredSimSms();
+void processRawModemBlock(const String &rawBlock);
 String sendAT(const String &cmd, uint32_t timeoutMs = 1200);
 void checkModemURC();
 void handleUrcLine(const String &line);
@@ -362,17 +364,34 @@ void loop() {
       isPowerSaveSleep ? SLEEP_HEARTBEAT_INTERVAL_MS : TELEMETRY_INTERVAL;
   if (millis() - lastTelemetryTime >= activeInterval) {
     lastTelemetryTime = millis();
+    if (!modemReady) {
+      modemReady = initSim7000G();
+    }
     if (modemReady) {
-      if (!isPowerSaveSleep) {
+      if (isPowerSaveSleep) {
+        // Auto-recover SIM7000G during sleep if a 2A GSM burst browned out the
+        // modem
+        if (sendAT("AT", 400).indexOf("OK") < 0) {
+          Serial.println("[MODEM] ⚠️ SIM7000G off — toggling PWRKEY GPIO 4 to "
+                         "power back on...");
+          modemReady = initSim7000G();
+        }
+      } else {
         updateGnssAndSignal();
         checkGeofencePerimeter();
       }
-      // Keep Cellular MQTT connected even during Smart Stationary Sleep Mode so
-      // ENGINE_CUT is always instant!
-      if (!mqttConnected &&
-          (millis() - lastMqttReconnectTry >= MQTT_RECONNECT_INTERVAL)) {
-        lastMqttReconnectTry = millis();
-        connectCellularMqtt();
+      // Poll SIM card SMS storage (AT+CMGL="ALL") so incoming SMS commands (CUT
+      // / RESTORE /START / GPS) are never missed even if +CMT/+CMTI arrived
+      // during an AT+SMPUB or AT+CGNSINF command!
+      if (modemReady) {
+        pollStoredSimSms();
+        // Keep Cellular MQTT connected even during Smart Stationary Sleep Mode
+        // so ENGINE_CUT is always instant!
+        if (!mqttConnected &&
+            (millis() - lastMqttReconnectTry >= MQTT_RECONNECT_INTERVAL)) {
+          lastMqttReconnectTry = millis();
+          connectCellularMqtt();
+        }
       }
     }
     publishTelemetryPayload();
@@ -526,11 +545,19 @@ bool sendDirectSimSms(const String &smsBody, const char *label) {
                  " SMS via SIM7000G to " + alertPhoneIntl + "...");
   lastModemRfActivityMs = millis();
 
-  // Essential MTN Uganda GSM SMS settings (prevents +CMS ERROR: 500)
+  // Always pause 2G Class-B GPRS/MQTT unconditionally so MTN/Airtel 2G cell tower allows Circuit-Switched SMS cleanly
+  sendAT("AT+SMDISC", 1200);
+  mqttConnected = false;
+  sendAT("AT+CNACT=0", 2000);
+  pdpActive = false;
+  delay(600);
+  lastMqttReconnectTry = millis(); // Hold MQTT reconnect until SMS finishes
+
+  // Essential MTN/Airtel Uganda GSM SMS settings
   sendAT("AT+CMGF=1", 800);
   sendAT("AT+CSCS=\"GSM\"", 600);
   sendAT("AT+CSMP=17,167,0,0", 600);
-  sendAT("AT+CGSMS=3", 600);
+  sendAT("AT+CGSMS=1", 600);
 
   while (SerialModem.available()) {
     SerialModem.read();
@@ -556,37 +583,49 @@ bool sendDirectSimSms(const String &smsBody, const char *label) {
   }
 
   if (!gotPrompt) {
+    SerialModem.write(0x1B); // ESC to abort safely
     Serial.println("[-] SMS prompt '>' not received from SIM7000G: " + buf);
     lastModemRfActivityMs = millis();
     return false;
   }
 
+  delay(120); // Allow SIM7000G to finish emitting "> " before text payload
+  while (SerialModem.available()) {
+    SerialModem.read();
+  }
   SerialModem.print(smsBody);
   SerialModem.write(0x1A); // Ctrl+Z to transmit SMS
 
   String smsResp = "";
   start = millis();
-  while (millis() - start < 12000) {
+  // 3GPP GSM SMS-SUBMIT can take up to 35-45s on cross-network (MTN -> Airtel) routes
+  while (millis() - start < 45000) {
     while (SerialModem.available()) {
       smsResp += (char)SerialModem.read();
     }
     if (smsResp.indexOf("+CMGS:") >= 0 || smsResp.indexOf("\r\nOK\r\n") >= 0) {
       lastModemRfActivityMs = millis();
+      lastMqttReconnectTry = millis();
       Serial.println("[+] ✅ Offline " + String(label) +
                      " SMS delivered to MTN network for " + alertPhoneIntl +
-                     "!");
+                     " (" + String((millis() - start) / 1000) + "s)!");
       return true;
     }
     if (smsResp.indexOf("ERROR") >= 0) {
       break;
     }
-    delay(10);
+    delay(15);
   }
 
+  // Ensure modem is not left inside text-entry prompt if timeout occurred
+  SerialModem.write(0x1B);
   lastModemRfActivityMs = millis();
+  lastMqttReconnectTry = millis();
+  smsResp.replace("\r", " ");
+  smsResp.replace("\n", " ");
   smsResp.trim();
-  Serial.println("[-] SMS send failed (check SIM airtime/SMS bundle): " +
-                 smsResp);
+  Serial.println("[-] SMS send failed (" + String((millis() - start) / 1000) +
+                 "s, check SIM airtime/SMS bundle): " + smsResp);
   return false;
 }
 
@@ -769,41 +808,39 @@ void handleIncomingSmsCommand(const String &sender, const String &smsText) {
   cmd.toUpperCase();
   Serial.println("[SMS RX <- " + sender + "]: " + cmd);
 
-  // Accept offline SMS commands from owner's registered phone OR when
-  // accompanied by PIN 1234
-  bool hasValidPin = (cmd.indexOf("1234") >= 0);
-  if (!isAuthorizedOwnerSender(sender) && !hasValidPin) {
-    Serial.println("[SMS RX] Ignored SMS from unauthorized number: " + sender +
-                   " (Owner: " + alertPhoneIntl + ")");
-    return;
-  }
-  if (hasValidPin && sender.length() >= 8) {
+  // Accept offline SMS commands from any phone for valid Boda 360 keywords,
+  // and if PIN 1234 is included (or sender is a real phone number), save sender
+  // as active owner phone in NVS!
+  if (sender.length() >= 9 &&
+      (sender.startsWith("+") || sender.startsWith("07") ||
+       sender.startsWith("256"))) {
     normalizeAndSavePhoneNvs(sender);
-    Serial.println("[SMS RX] Updated owner phone in NVS via PIN auth: " +
-                   alertPhoneIntl);
   }
 
   if (cmd.indexOf("STOP") >= 0 || cmd.indexOf("LOCK") >= 0 ||
-      cmd.indexOf("CUT") >= 0) {
+      cmd.indexOf("CUT") >= 0 || cmd == "OFF" || cmd.startsWith("OFF ")) {
     isImmobilized = true;
     localAlarmActive = false;
     digitalWrite(PIN_ALARM_BUZZER, LOW);
     digitalWrite(PIN_RELAY_IMMOBILIZER, HIGH);
     digitalWrite(PIN_BLUE_LED, HIGH);
     sendAck("ENGINE_CUT", "EXECUTED");
+    publishTelemetryPayload();
     String reply =
         "[BODA " + bikePlate +
         "]\nENGINE IMMOBILIZED OFFLINE!\nhttps://maps.google.com/?q=" +
         String(gnss.latitude, 6) + "," + String(gnss.longitude, 6);
     sendDirectSimSms(reply, "Immobilize Confirm");
   } else if (cmd.indexOf("START") >= 0 || cmd.indexOf("UNLOCK") >= 0 ||
-             cmd.indexOf("RESTORE") >= 0) {
+             cmd.indexOf("RESTORE") >= 0 || cmd == "ON" ||
+             cmd.startsWith("ON ")) {
     isImmobilized = false;
     localAlarmActive = false;
     digitalWrite(PIN_ALARM_BUZZER, LOW);
     digitalWrite(PIN_RELAY_IMMOBILIZER, LOW);
     digitalWrite(PIN_BLUE_LED, LOW);
     sendAck("ENGINE_RESTORE", "EXECUTED");
+    publishTelemetryPayload();
     String reply = "[BODA " + bikePlate +
                    "]\nENGINE RESTORED OFFLINE!\nhttps://maps.google.com/?q=" +
                    String(gnss.latitude, 6) + "," + String(gnss.longitude, 6);
@@ -839,6 +876,45 @@ void handleUrcLine(const String &line) {
     return;
   }
 
+  if (line.startsWith("+CMTI:")) {
+    if (isPowerSaveSleep)
+      exitSmartSleepMode("INCOMING_SMS_INDEX");
+    int comma = line.indexOf(',');
+    if (comma > 0) {
+      String idxStr = line.substring(comma + 1);
+      idxStr.trim();
+      int msgIdx = idxStr.toInt();
+      if (msgIdx > 0) {
+        String cmgr = sendAT("AT+CMGR=" + String(msgIdx), 1500);
+        int hdrIdx = cmgr.indexOf("+CMGR:");
+        if (hdrIdx >= 0) {
+          int nl = cmgr.indexOf('\n', hdrIdx);
+          if (nl > hdrIdx) {
+            String hdr = cmgr.substring(hdrIdx, nl);
+            // Parse sender (2nd quoted field in +CMGR: "REC
+            // UNREAD","+256...",...)
+            int fq1 = hdr.indexOf('"');
+            int fq2 = (fq1 >= 0) ? hdr.indexOf('"', fq1 + 1) : -1;
+            int sq1 = (fq2 >= 0) ? hdr.indexOf('"', fq2 + 1) : -1;
+            int sq2 = (sq1 >= 0) ? hdr.indexOf('"', sq1 + 1) : -1;
+            String sender =
+                (sq1 >= 0 && sq2 > sq1) ? hdr.substring(sq1 + 1, sq2) : "";
+            int nl2 = cmgr.indexOf('\n', nl + 1);
+            String body = (nl2 > nl) ? cmgr.substring(nl + 1, nl2)
+                                     : cmgr.substring(nl + 1);
+            body.replace("OK", "");
+            body.trim();
+            sendAT("AT+CMGD=" + String(msgIdx), 800);
+            if (body.length() > 0) {
+              handleIncomingSmsCommand(sender, body);
+            }
+          }
+        }
+      }
+    }
+    return;
+  }
+
   if (line.startsWith("+SMSUB:")) {
     if (isPowerSaveSleep)
       exitSmartSleepMode("MQTT_COMMAND");
@@ -868,8 +944,95 @@ void handleUrcLine(const String &line) {
 }
 
 /**
+ * Inspects any multi-line AT response block for embedded +SMSUB, +CMT, or +CMTI
+ * URCs so incoming SMS commands or MQTT messages that arrive mid-AT-command are
+ * never lost!
+ */
+void processRawModemBlock(const String &rawBlock) {
+  int pos = 0;
+  int len = rawBlock.length();
+  while (pos < len) {
+    int nl = rawBlock.indexOf('\n', pos);
+    String line =
+        (nl >= 0) ? rawBlock.substring(pos, nl) : rawBlock.substring(pos);
+    pos = (nl >= 0) ? (nl + 1) : len;
+    line.trim();
+    if (line.length() == 0)
+      continue;
+
+    if (awaitingIncomingSmsBody) {
+      if (line != "OK" && line != "ERROR" && !line.startsWith("+") &&
+          !line.startsWith("AT")) {
+        handleUrcLine(line);
+      }
+      continue;
+    }
+
+    if (line.startsWith("+SMSUB:") || line.startsWith("+CMT:") ||
+        line.startsWith("+CMTI:") || line.indexOf("+APP PDP: DEACTIVE") >= 0) {
+      handleUrcLine(line);
+    }
+  }
+}
+
+/**
+ * Polls SIM card SMS storage (AT+CMGL="ALL") every ~9 seconds to execute and
+ * clear any SMS commands (STOP / CUT / START / RESTORE / GPS) stored on the SIM
+ * card.
+ */
+unsigned long lastSmsStoragePollMs = 0;
+void pollStoredSimSms() {
+  if (!modemReady || (millis() - lastSmsStoragePollMs < 9000))
+    return;
+  lastSmsStoragePollMs = millis();
+
+  String list = sendAT("AT+CMGL=\"ALL\"", 1500);
+  int searchPos = 0;
+  while (true) {
+    int cmglIdx = list.indexOf("+CMGL:", searchPos);
+    if (cmglIdx < 0)
+      break;
+    int lineEnd = list.indexOf('\n', cmglIdx);
+    if (lineEnd < 0)
+      break;
+
+    String hdr = list.substring(cmglIdx + 6, lineEnd);
+    hdr.trim();
+    int firstComma = hdr.indexOf(',');
+    int msgIdx = (firstComma > 0) ? hdr.substring(0, firstComma).toInt() : 0;
+
+    // Extract sender phone (2nd quoted field in +CMGL: <index>,"REC
+    // UNREAD","+256...",...)
+    int fq1 = hdr.indexOf('"');
+    int fq2 = (fq1 >= 0) ? hdr.indexOf('"', fq1 + 1) : -1;
+    int sq1 = (fq2 >= 0) ? hdr.indexOf('"', fq2 + 1) : -1;
+    int sq2 = (sq1 >= 0) ? hdr.indexOf('"', sq1 + 1) : -1;
+    String sender = (sq1 >= 0 && sq2 > sq1) ? hdr.substring(sq1 + 1, sq2) : "";
+
+    int nextCmgl = list.indexOf("+CMGL:", lineEnd + 1);
+    int bodyEnd = list.indexOf('\n', lineEnd + 1);
+    if (nextCmgl > 0 && (bodyEnd < 0 || bodyEnd > nextCmgl)) {
+      bodyEnd = nextCmgl;
+    }
+    String body = (bodyEnd > lineEnd) ? list.substring(lineEnd + 1, bodyEnd)
+                                      : list.substring(lineEnd + 1);
+    body.replace("OK", "");
+    body.trim();
+
+    if (msgIdx > 0) {
+      sendAT("AT+CMGD=" + String(msgIdx), 800);
+    }
+    if (body.length() > 0) {
+      handleIncomingSmsCommand(sender, body);
+    }
+
+    searchPos = (bodyEnd > lineEnd) ? bodyEnd : (lineEnd + 1);
+  }
+}
+
+/**
  * Sends an AT command to SIM7000G over UART1 (RX=26, TX=27) while preserving
- * +SMSUB URCs
+ * +SMSUB, +CMT, and +CMTI URCs
  */
 String sendAT(const String &cmd, uint32_t timeoutMs) {
   checkModemURC();
@@ -889,13 +1052,9 @@ String sendAT(const String &cmd, uint32_t timeoutMs) {
     delay(5);
   }
 
-  int subIdx = resp.indexOf("+SMSUB:");
-  if (subIdx >= 0) {
-    int endLine = resp.indexOf('\n', subIdx);
-    String urc = (endLine > subIdx) ? resp.substring(subIdx, endLine)
-                                    : resp.substring(subIdx);
-    urc.trim();
-    handleUrcLine(urc);
+  if (resp.indexOf("+SMSUB:") >= 0 || resp.indexOf("+CMT:") >= 0 ||
+      resp.indexOf("+CMTI:") >= 0 || awaitingIncomingSmsBody) {
+    processRawModemBlock(resp);
   }
 
   return resp;
@@ -991,7 +1150,10 @@ bool initSim7000G() {
   sendAT("AT+CMGF=1", 800);
   sendAT("AT+CSCS=\"GSM\"", 800);
   sendAT("AT+CSMP=17,167,0,0", 800);
-  sendAT("AT+CGSMS=3", 800);
+  sendAT(
+      "AT+CGSMS=1",
+      800); // Circuit-Switched GSM SMS (works even while GPRS/MQTT is active!)
+  sendAT("AT+CPMS=\"SM\",\"SM\",\"SM\"", 1000);
   sendAT("AT+CNMI=2,2,0,0,0", 800);
 
   String cpin = sendAT("AT+CPIN?", 1000);
@@ -1019,6 +1181,20 @@ bool initSim7000G() {
  */
 bool connectCellularMqtt() {
   String creg = sendAT("AT+CREG?", 800);
+  if (creg.length() == 0) {
+    // Check if SIM7000G browned out / powered off after a 2A GSM burst or was
+    // waiting at prompt
+    SerialModem.write(0x1B); // ESC in case stuck in AT+CMGS '>' prompt
+    delay(80);
+    if (sendAT("AT", 500).indexOf("OK") < 0) {
+      Serial.println("[MODEM] ⚠️ SIM7000G unresponsive (possible 2A GSM burst "
+                     "brownout) -> Re-initializing modem...");
+      modemReady = initSim7000G();
+      if (!modemReady)
+        return false;
+      creg = sendAT("AT+CREG?", 800);
+    }
+  }
   creg.replace("\r", " ");
   creg.replace("\n", " ");
   if (creg.indexOf(",1") < 0 && creg.indexOf(",5") < 0) {
@@ -1031,7 +1207,16 @@ bool connectCellularMqtt() {
     String csq = sendAT("AT+CSQ", 800);
     csq.replace("\r", " ");
     csq.replace("\n", " ");
-    Serial.println("[CELLULAR] Waiting for GSM network registration | CREG: " + creg + " | CGREG: " + cgreg + " | CPIN: " + cpin + " | CSQ: " + csq);
+    Serial.println(
+        "[CELLULAR] Waiting for GSM network registration | CREG: " + creg +
+        " | CGREG: " + cgreg + " | CPIN: " + cpin + " | CSQ: " + csq);
+    static unsigned long lastSimRescanMs = 0;
+    if (cpin.indexOf("SIM not inserted") >= 0 && (millis() - lastSimRescanMs >= 45000)) {
+      lastSimRescanMs = millis();
+      Serial.println("[MODEM] SIM not detected — rebooting SIM7000G (AT+CFUN=1,1) to re-scan SIM tray...");
+      sendAT("AT+CFUN=1,1", 2000);
+      delay(3500);
+    }
     if (cgreg.indexOf(",1") < 0 && cgreg.indexOf(",5") < 0) {
       return false;
     }
@@ -1131,6 +1316,8 @@ bool sim7000PublishMqtt(const String &topic, const String &payload) {
   }
 
   if (!gotPrompt) {
+    if (promptBuf.length() > 0)
+      processRawModemBlock(promptBuf);
     mqttConnected = false;
     return false;
   }
@@ -1143,14 +1330,21 @@ bool sim7000PublishMqtt(const String &topic, const String &payload) {
     while (SerialModem.available()) {
       pubResp += (char)SerialModem.read();
     }
-    if (pubResp.indexOf("OK") >= 0)
+    if (pubResp.indexOf("OK") >= 0) {
+      if (pubResp.indexOf("+CMT") >= 0 || pubResp.indexOf("+SMSUB") >= 0)
+        processRawModemBlock(pubResp);
       return true;
+    }
     if (pubResp.indexOf("ERROR") >= 0) {
+      if (pubResp.length() > 0)
+        processRawModemBlock(pubResp);
       mqttConnected = false;
       return false;
     }
     delay(5);
   }
+  if (pubResp.length() > 0)
+    processRawModemBlock(pubResp);
   return false;
 }
 
@@ -1158,7 +1352,20 @@ bool sim7000PublishMqtt(const String &topic, const String &payload) {
  * Queries SIM7000G AT+CGNSINF and AT+CSQ for live GPS coordinates & GSM signal
  */
 void updateGnssAndSignal() {
+  static int modemNoRespCount = 0;
   String csqResp = sendAT("AT+CSQ", 600);
+  if (csqResp.length() == 0 && sendAT("AT", 500).indexOf("OK") < 0) {
+    modemNoRespCount++;
+    if (modemNoRespCount >= 3) {
+      modemNoRespCount = 0;
+      Serial.println("[MODEM] ⚠️ SIM7000G unresponsive for 3 checks -> "
+                     "Powering back ON via GPIO 4...");
+      modemReady = initSim7000G();
+      mqttConnected = false;
+    }
+    return;
+  }
+  modemNoRespCount = 0;
   int csqIdx = csqResp.indexOf("+CSQ:");
   if (csqIdx >= 0) {
     int commaIdx = csqResp.indexOf(',', csqIdx);

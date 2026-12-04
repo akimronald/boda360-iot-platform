@@ -287,6 +287,7 @@ function processSerialLine(line) {
     line.includes('[MPU6050') ||
     line.includes('Piezo Sensor calibrated') ||
     line.includes('SMS delivered') ||
+    line.includes('SMS attempt') ||
     line.includes('SMS send failed')
   ) {
     console.log(`📟 [SIM7000G]: ${line}`);

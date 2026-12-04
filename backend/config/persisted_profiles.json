@@ -1,6 +1,43 @@
 {
-  "updated_at": "2026-11-10T00:28:00.000Z",
-  "users": [],
+  "updated_at": "2026-11-29T20:20:07.713Z",
+  "users": [
+    {
+      "user_id": 2,
+      "full_name": "Customer Owner",
+      "phone_number": "+256 770 000000",
+      "email": "customer@boda360.ug",
+      "password_hash": "",
+      "role": "customer",
+      "created_at": "2026-11-29T20:15:13.226Z"
+    },
+    {
+      "user_id": 3,
+      "full_name": "akimronald3",
+      "phone_number": "+256748802162",
+      "email": "akimronald3@gmail.com",
+      "password_hash": "",
+      "role": "customer",
+      "created_at": "2026-11-29T20:20:07.710Z"
+    }
+  ],
   "motorcycles": [],
+  "batches": [],
+  "devices": [
+    {
+      "device_id": 1,
+      "device_imei": "869951038535641",
+      "serial_number": "SN-USB-535641",
+      "batch_id": "BATCH-AUTO-DISCOVERED",
+      "board_type": "lilygo_tsim7000g",
+      "hardware_version": "ESP32 LILYGO T-SIM7000G",
+      "firmware_version": "v2.3.0",
+      "vendor_id": 1,
+      "status": "available_online",
+      "qa_passed": true,
+      "manufactured_at": "2026-11-29T20:14:09.607Z",
+      "allocated_at": "2026-11-29T20:14:09.607Z",
+      "activated_at": null
+    }
+  ],
   "removed_imeis": []
 }
